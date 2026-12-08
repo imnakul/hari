@@ -27,7 +27,7 @@
   <a href="https://hari.nakulsrivastava.com"><img src="https://hari.nakulsrivastava.com/opengraph-image" alt="Hari: agents, tasks, browser, phone. One window." width="100%" /></a>
 </p>
 
-**Hari is a free, open-source multi-agent harness with a task and session manager.** Hari is a desktop app (Windows first, also builds on Linux and macOS) and an Android companion app.
+**Hari is a free, open-source multi-agent harness with a task and session manager:** a desktop app (Windows first, also builds on Linux and macOS) and an Android companion app.
 It drives the coding-agent CLIs you already use with your own subscriptions: **Claude Code, Codex,
 Cursor, Grok Build, OpenCode, Antigravity, Cline, Pi, omp, fx, Hermes Agent, Devin and Command Code**.
 If a CLI is installed and logged in, Hari can run it. Hari does not sell tokens and has no account of its own.
