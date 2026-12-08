@@ -9,13 +9,25 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/imnakul/hari/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/imnakul/hari?label=release&color=0E6E72"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-0E6E72"></a>
+  <img alt="Windows and Android" src="https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Android-1A1C21">
+  <img alt="13 coding agents" src="https://img.shields.io/badge/agents-13-1A1C21">
+</p>
+
+<p align="center">
+  <a href="https://hari.nakulsrivastava.com">Website</a> ·
   <a href="https://github.com/imnakul/hari/releases/latest">Download</a> ·
   <a href="#features">Features</a> ·
   <a href="docs/building.md">Build from source</a> ·
   <a href="docs/LOCAL-FEATURES.md">Full feature register</a>
 </p>
 
-Hari is a desktop app (Windows first, also builds on Linux and macOS) and an Android companion app.
+<p align="center">
+  <a href="https://hari.nakulsrivastava.com"><img src="https://hari.nakulsrivastava.com/opengraph-image" alt="Hari: agents, tasks, browser, phone. One window." width="100%" /></a>
+</p>
+
+**Hari is a free, open-source multi-agent harness with a task and session manager.** Hari is a desktop app (Windows first, also builds on Linux and macOS) and an Android companion app.
 It drives the coding-agent CLIs you already use with your own subscriptions: **Claude Code, Codex,
 Cursor, Grok Build, OpenCode, Antigravity, Cline, Pi, omp, fx, Hermes Agent, Devin and Command Code**.
 If a CLI is installed and logged in, Hari can run it. Hari does not sell tokens and has no account of its own.
