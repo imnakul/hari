@@ -13,11 +13,13 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-0E6E72"></a>
   <img alt="Windows and Android" src="https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Android-1A1C21">
   <img alt="13 coding agents" src="https://img.shields.io/badge/agents-13-1A1C21">
+  <a href="https://discord.gg/tfhY2H5HC3"><img alt="Join the Discord" src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white"></a>
 </p>
 
 <p align="center">
   <a href="https://hari.nakulsrivastava.com">Website</a> ·
   <a href="https://github.com/imnakul/hari/releases/latest">Download</a> ·
+  <a href="https://discord.gg/tfhY2H5HC3">Discord</a> ·
   <a href="#features">Features</a> ·
   <a href="docs/building.md">Build from source</a> ·
   <a href="docs/LOCAL-FEATURES.md">Full feature register</a>

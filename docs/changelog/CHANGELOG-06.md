@@ -1,5 +1,13 @@
 # Changelog 06 — Hari Windows fork
 
+## 2026-12-14 22:45 IST — README links to the Discord server
+- Type: docs
+- Why: user asked to link the Discord server from the READMEs of Venu, CapKit and Hari; the server now has a Hari section.
+- What: a "Join the Discord" badge and a Discord link in the README header, both to https://discord.gg/tfhY2H5HC3.
+- Files: [README.md](README.md:16)
+- Commit: docs(readme) commit on `docs/readme-discord`
+- Verified: README only, no code changed; tests not run
+
 ## 2026-12-08 19:00 IST — Hari takes in local93–local95; starts at 0.16.96 (L-480–L-491)
 - Type: merge
 - Why: the old repo got 7 commits (6–8 Dec, releases local93–local95) after the Hari rename branched off; the new `imnakul/hari` repo must carry them.
