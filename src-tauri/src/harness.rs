@@ -145,13 +145,13 @@ pub struct HarnessProbe {
 }
 
 #[cfg(windows)]
-struct WindowsJob {
+pub(crate) struct WindowsJob {
     handle: usize,
 }
 
 #[cfg(windows)]
 impl WindowsJob {
-    fn attach(pid: u32) -> Option<Self> {
+    pub(crate) fn attach(pid: u32) -> Option<Self> {
         use std::mem::{size_of, zeroed};
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::JobObjects::{
@@ -1705,18 +1705,11 @@ fn exec_args_allowed(binary_provider: Option<&str>, args: &[String]) -> bool {
 /// user's spelling (`agy.EXE`) while the resolver returns its probed
 /// spelling (`agy.exe`), and both address the same file.
 fn resolved_binary_matches(resolved: &Path, command: &Path) -> bool {
-    if resolved == command {
-        return true;
-    }
-    #[cfg(windows)]
-    {
+    let same_but_for_case = || {
         resolved.to_string_lossy().to_ascii_lowercase()
             == command.to_string_lossy().to_ascii_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    };
+    resolved == command || (cfg!(windows) && same_but_for_case())
 }
 
 pub(crate) fn is_resolved_harness_binary(
@@ -1772,10 +1765,26 @@ pub async fn harness_exec(
     .map_err(|e| e.to_string())?
 }
 
+/// Fork (L-493): each `agy` run starts agy's background updater, which on
+/// Windows runs `agy --version` in a new, visible console. With Windows
+/// Terminal as the default terminal, that console opens a window that takes
+/// focus. The usage footer runs these one-off checks when the app window gets
+/// focus again, so the flash landed while the user typed in the composer.
+/// Only one-off checks skip the updater; chats and the user's own terminal
+/// still keep agy up to date.
+fn skip_agy_updater(cmd: &mut Command, command: &str) {
+    if command_stem(command) == "agy" {
+        cmd.env(AGY_DISABLE_AUTO_UPDATE, "1");
+    }
+}
+
+const AGY_DISABLE_AUTO_UPDATE: &str = "AGY_CLI_DISABLE_AUTO_UPDATE";
+
 fn probe_command_output(path: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     let command = path.to_string_lossy().into_owned();
     let owned: Vec<String> = args.iter().map(|item| item.to_string()).collect();
     let mut cmd = new_provider_command(path, &owned)?;
+    skip_agy_updater(&mut cmd, &command);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1899,6 +1908,7 @@ pub(crate) fn exec_output_with_env(
     env: &[(&str, &Path)],
 ) -> Result<std::process::Output, String> {
     let mut cmd = new_provider_command(Path::new(command), args)?;
+    skip_agy_updater(&mut cmd, command);
     for (key, value) in env {
         cmd.env(key, value);
     }
@@ -1947,7 +1957,7 @@ const SPAWN_CANCELLED: &str = "Harness start was cancelled";
 /// marker a later launch reads to recognise what this run left behind. Every
 /// harness spawn goes through here, probes included: a `--help` probe that
 /// hangs is a `node` process too, and an unmarked one is unreapable.
-fn isolate_child(cmd: &mut Command) {
+pub(crate) fn isolate_child(cmd: &mut Command) {
     crate::background_work::configure_child(cmd);
     cmd.env(HARNESS_PARENT_ENV, std::process::id().to_string());
     #[cfg(unix)]
@@ -2111,6 +2121,26 @@ fn new_provider_command(path: &Path, args: &[String]) -> Result<Command, String>
 #[cfg(test)]
 mod windows_spawn_tests {
     use super::*;
+
+    #[test]
+    fn one_off_agy_checks_skip_the_updater() {
+        let env_of = |command: &str| {
+            let mut cmd = Command::new(command);
+            skip_agy_updater(&mut cmd, command);
+            cmd.get_envs()
+                .find(|(key, _)| *key == AGY_DISABLE_AUTO_UPDATE)
+                .and_then(|(_, value)| value.map(|v| v.to_owned()))
+        };
+        assert_eq!(
+            env_of("agy.exe").as_deref(),
+            Some(std::ffi::OsStr::new("1"))
+        );
+        assert_eq!(
+            env_of("/usr/local/bin/agy").as_deref(),
+            Some(std::ffi::OsStr::new("1"))
+        );
+        assert_eq!(env_of("claude"), None);
+    }
 
     #[test]
     fn quotes_command_and_args_for_cmd_s_parsing() {
@@ -2605,6 +2635,11 @@ enum TreeSignal {
     #[cfg(not(windows))]
     Term,
     Kill,
+}
+
+/// Ends a process started with `isolate_child`, and everything it started.
+pub(crate) fn kill_tree(pid: u32) {
+    signal_tree(pid, TreeSignal::Kill);
 }
 
 fn signal_tree(pid: u32, signal: TreeSignal) {
@@ -3548,6 +3583,7 @@ fn resolve_antigravity_cli() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod opencode_probe_tests {
+    #[cfg(unix)]
     use super::*;
 
     #[cfg(unix)]
@@ -4131,7 +4167,7 @@ fn windows_command_candidates(name: &str) -> Vec<String> {
         .collect()
 }
 
-fn which_in_path(path: &str, name: &str) -> Option<PathBuf> {
+pub(crate) fn which_in_path(path: &str, name: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     {
         let candidates = windows_command_candidates(name);
@@ -4372,7 +4408,7 @@ fn windows_gui_search_path() -> String {
 pub(crate) fn cached_gui_search_path() -> String {
     #[cfg(windows)]
     {
-        return windows_gui_search_path();
+        windows_gui_search_path()
     }
     #[cfg(not(windows))]
     gui_search_path_from(
@@ -4542,6 +4578,7 @@ fn login_shell_path() -> Option<String> {
 
 /// `try_lock`, not `lock`: the read holds the lock while the shell runs, so
 /// waiting for it would block just like resolving it.
+#[cfg(not(windows))]
 fn peek_login_shell_path(cache: &Mutex<Option<HashMap<String, String>>>) -> Option<String> {
     let cache = cache.try_lock().ok()?;
     cache

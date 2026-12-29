@@ -44,6 +44,14 @@ export type AgentModel = {
   badge?: "free";
 };
 
+/**
+ * Fork (L-211): OpenCode's free models (named "… Free"), which the model
+ * picker and Aside (L-497) list in their own group.
+ */
+export function isFreeOpenCodeModel(item: AgentModel): boolean {
+  return item.harness === "opencode" && /\bfree\b/i.test(`${item.name} ${item.nativeId ?? ""}`);
+}
+
 export const MODELS: AgentModel[] = [
   {
     id: "claude:sonnet-5",
@@ -699,6 +707,18 @@ export function loadLastModelSettings(): Record<string, string> {
   } catch {
     return {};
   }
+}
+
+/**
+ * Fork (L-569): settings to remember from a Sakha's chat. Its Claude mode is
+ * its own choice, so it never becomes the default for new chats.
+ */
+export function withoutClaudeExecution(
+  settings: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(settings).filter(([id]) => id !== "claudeExecution"),
+  );
 }
 
 export function saveLastModelSettings(

@@ -79,7 +79,7 @@ type Shared = Pick<
   | "onEditDraft"
   // Fork (L-437/L-440): split panes need Tasks mode and Go on too.
   | "onTasksToggle"
-  | "onVisualToggle"
+  | "onVisualMode"
   | "onSendAsTask"
   | "goOnRuns"
   | "goOnCaps"
@@ -142,6 +142,7 @@ type Shared = Pick<
     attachments: Attachment[],
   ) => boolean | void;
   onRemoveDraft: (sessionId: string, draftBlockId: string) => boolean | void;
+  onResendTurn?: (sessionId: string) => void;
   onStop: (sessionId: string) => void;
   onCompactContext: (sessionId: string) => boolean;
   onPlaceSessionInFolder: (
@@ -286,6 +287,7 @@ function PaneTreeComponent({
   onRuntimeModeChange,
   onSaveDraft,
   onRemoveDraft,
+  onResendTurn,
   onSubmit,
   onStop,
   onCompactContext,
@@ -337,7 +339,7 @@ function PaneTreeComponent({
   onEditDraft,
   onOperatorDisable,
   onTasksToggle,
-  onVisualToggle,
+  onVisualMode,
   onSendAsTask,
   goOnRuns,
   goOnCaps,
@@ -884,6 +886,7 @@ function PaneTreeComponent({
                   onRuntimeModeChange={onRuntimeModeChange}
                   onSaveDraft={onSaveDraft}
                   onRemoveDraft={onRemoveDraft}
+                  onResendTurn={onResendTurn}
                   onSubmit={onSubmit}
                   onStop={onStop}
                   onCompactContext={onCompactContext}
@@ -933,7 +936,7 @@ function PaneTreeComponent({
                   onEditDraft={onEditDraft}
                   onOperatorDisable={onOperatorDisable}
                   onTasksToggle={onTasksToggle}
-                  onVisualToggle={onVisualToggle}
+                  onVisualMode={onVisualMode}
                   onSendAsTask={onSendAsTask}
                   goOnRuns={goOnRuns}
                   goOnCaps={goOnCaps}

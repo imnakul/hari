@@ -14,6 +14,15 @@ import {
   toolTitle,
 } from "./claudeProtocol";
 import {
+  appliedEdit,
+  hasLive,
+  newLiveState,
+  placeSavedText,
+  placeSavedThinking,
+  settleLiveTool,
+  type LiveState,
+} from "./claudeInteractiveLive";
+import {
   parseClaudeUsage,
   sumProcessedUsage,
   type ProcessedUsage,
@@ -25,6 +34,21 @@ export function isClaudeInteractive(
   settings?: Record<string, string>,
 ): boolean {
   return settings?.[CLAUDE_EXECUTION_SETTING] === "interactive";
+}
+
+/**
+ * Settings for a hidden background run (fork, L-541). New chats copy the last
+ * chat's settings, so after an Interactive chat a background Claude run came
+ * out Interactive too, and Interactive refuses hidden chats ("needs native
+ * transcript storage"). Background runs always use Structured.
+ */
+export function structuredClaude(
+  harness: string,
+  settings: Record<string, string>,
+): Record<string, string> {
+  return harness === "claude" && isClaudeInteractive(settings)
+    ? { ...settings, [CLAUDE_EXECUTION_SETTING]: "structured" }
+    : settings;
 }
 
 export type PromptScreen = {
@@ -107,6 +131,27 @@ export function composerShowsPaste(draft: string, text: string): boolean {
   return shown !== typed || squash(text) === typed;
 }
 
+/** Shorter rows ("- yes", "}") could match by chance. */
+const TAIL_ROW_MIN = 8;
+
+/**
+ * Fork (L-584): whether rows from a screen without a visible prompt box are the
+ * end of the pasted `text`: a draft taller than the screen. The lowest row that
+ * says anything must be in it, and so must most of the rows above. Claude turns
+ * pasted image paths into "[Image #1]", so those are left out.
+ */
+export function draftTailShowsPaste(rows: string[], text: string): boolean {
+  const squash = (value: string): string =>
+    value.replace(/\[Image #\d+\]/g, "").replace(/[\s\p{Cf}]+/gu, "");
+  const whole = squash(text);
+  const telling = rows
+    .map(squash)
+    .filter((row) => row.length >= TAIL_ROW_MIN);
+  if (telling.length < 3) return false;
+  const found = telling.filter((row) => whole.includes(row)).length;
+  return whole.includes(telling[telling.length - 1]) && found >= telling.length * 0.8;
+}
+
 /** Fail closed on unfamiliar screens, drafts and native selection dialogs. */
 export function isEmptyInteractivePrompt(screen: PromptScreen): boolean {
   return Object.values(interactivePromptChecks(screen)).every(Boolean);
@@ -121,10 +166,12 @@ export type TranscriptState = {
   taskCalls: Map<string, { name: string; input: Record<string, unknown> }>;
   /** Live checklist built from TaskCreate/TaskUpdate, as the structured run keeps it. */
   claudeTasks: Map<string, TaskListItem>;
+  /** Fork (L-554): text and tool rows shown from hooks and not saved yet. */
+  live: LiveState;
   lastMessage?: string;
 };
 
-export function newTranscriptState(): TranscriptState {
+export function newTranscriptState(previous?: TranscriptState): TranscriptState {
   return {
     text: new Map(),
     tools: new Set(),
@@ -132,10 +179,11 @@ export function newTranscriptState(): TranscriptState {
     usage: new Map(),
     taskCalls: new Map(),
     claudeTasks: new Map(),
+    live: newLiveState(previous?.live),
   };
 }
 
-/** JSONL is authoritative. Hook tool events are lifecycle hints, never duplicate text. */
+/** JSONL is authoritative. What hooks already showed is taken over, never repeated. */
 export function interactiveTranscriptEvents(
   line: string,
   state: TranscriptState,
@@ -152,14 +200,23 @@ export function interactiveTranscriptEvents(
     return [];
   const events: HarnessEvent[] = [];
   const uuid = row.uuid;
+  // Closes the text above, but not live text already on screen below it.
+  const completed = (): HarnessEvent[] => [
+    {
+      type: "message.completed",
+      ...(hasLive(state.live) ? { live: true } : {}),
+    },
+    { type: "reasoning.completed" },
+  ];
   if (row.type === "assistant" && state.lastMessage !== uuid) {
-    if (state.lastMessage)
-      events.push(
-        { type: "message.completed" },
-        { type: "reasoning.completed" },
-      );
+    if (state.lastMessage) events.push(...completed());
     state.lastMessage = uuid;
   }
+  const results = content.filter(
+    (block: unknown) => asRecord(block)?.type === "tool_result",
+  );
+  const applied =
+    results.length === 1 ? appliedEdit(row.toolUseResult) : undefined;
   content.forEach((raw: unknown, index: number) => {
     const block = asRecord(raw);
     if (!block) return;
@@ -176,10 +233,17 @@ export function interactiveTranscriptEvents(
           "Claude transcript changed a previously rendered message; review the native terminal.",
         );
       if (text.startsWith(previous) && text.length > previous.length) {
-        events.push({
-          type: block.type === "text" ? "message.delta" : "reasoning.delta",
-          text: text.slice(previous.length),
-        });
+        const added = text.slice(previous.length);
+        if (block.type === "thinking")
+          events.push({
+            type: "reasoning.delta",
+            text: added,
+            ...(previous ? {} : placeSavedThinking(state.live)),
+          });
+        else {
+          const place = previous ? {} : placeSavedText(text, state.live);
+          if (place) events.push({ type: "message.delta", text: added, ...place });
+        }
       }
       state.text.set(key, text);
     }
@@ -199,17 +263,16 @@ export function interactiveTranscriptEvents(
       } else if (block.name === "TaskCreate" || block.name === "TaskUpdate") {
         state.taskCalls.set(block.id, { name: block.name, input });
       }
-      events.push(
-        { type: "message.completed" },
-        { type: "reasoning.completed" },
-        {
+      const ended = settleLiveTool(block.id, state.live);
+      events.push(...completed());
+      if (!ended)
+        events.push({
           type: "tool.started",
           callId: block.id,
           title: toolTitle(block.name, input),
           kind: toolKindFromName(block.name),
           preview: previewFromTool(block.name, input),
-        },
-      );
+        });
     }
     if (
       row.type === "user" &&
@@ -234,6 +297,9 @@ export function interactiveTranscriptEvents(
         callId: block.tool_use_id,
         status: block.is_error ? "failed" : "completed",
         detail: text,
+        // Fork (L-559): the edit as applied. The row has one structured result,
+        // so it is only clear whose it is when there is one call.
+        ...(applied ? { preview: applied } : {}),
       });
       const taskCall = state.taskCalls.get(block.tool_use_id);
       if (
@@ -294,15 +360,20 @@ export function interactiveTranscriptEvents(
   return events;
 }
 
-/** Native background completion, never composer text or a slash command. */
+/**
+ * The task a native background note is about, never composer text or a slash
+ * command. A Monitor event carries no status, so any note with an id counts.
+ */
 export function interactiveTaskNotification(text: unknown): string | undefined {
   if (
     typeof text !== "string" ||
     !text.trimStart().startsWith("<task-notification>")
   )
     return undefined;
-  const id = /<task-id>([a-zA-Z0-9_-]+)<\/task-id>/.exec(text)?.[1];
-  return id && /<status>(completed|failed|killed|stopped)<\/status>/.test(text)
-    ? id
-    : undefined;
+  return /<task-id>([a-zA-Z0-9_-]+)<\/task-id>/.exec(text)?.[1];
+}
+
+/** Whether a background note says its task is over, not only that it has news. */
+export function interactiveTaskEnded(text: string): boolean {
+  return /<status>(completed|failed|killed|stopped)<\/status>/.test(text);
 }

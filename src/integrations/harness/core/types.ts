@@ -49,8 +49,22 @@ export type HarnessEvent =
    */
   | { type: "background.updated"; tasks: string[] }
   | ({ type: "interjection"; text: string } & InterjectionMeta)
-  | { type: "message.delta"; text: string }
-  | { type: "message.completed" }
+  | {
+      type: "message.delta";
+      text: string;
+      /** Fork (L-554): this is the whole saved text of that live preview. */
+      previewId?: string;
+      /** Fork (L-554): a whole block that belongs above this block or tool call. */
+      before?: string;
+    }
+  /**
+   * Fork (L-554): the reply so far, shown before the provider saves it. Each
+   * one replaces the last; empty text removes it. The saved text follows as
+   * one `message.delta`, so readers that add up deltas can ignore previews.
+   */
+  | { type: "message.preview"; previewId: string; text: string; done?: boolean }
+  /** `live` (fork, L-554): the previews on screen are still being written. */
+  | { type: "message.completed"; live?: boolean }
   | {
       type: "image.generated";
       itemId: string;
@@ -67,7 +81,7 @@ export type HarnessEvent =
       size: number;
       alt?: string;
     }
-  | { type: "reasoning.delta"; text: string }
+  | { type: "reasoning.delta"; text: string; before?: string }
   | { type: "reasoning.completed" }
   | {
       type: "tool.started";
@@ -78,6 +92,8 @@ export type HarnessEvent =
       status?: string;
       /** Work the agent left running when it yielded. */
       background?: boolean;
+      /** Fork (L-559): when it began running (epoch ms), for a live timer. */
+      startedAt?: number;
       preview?: ToolPreview;
       /** Every path affected when one structured edit changes multiple files. */
       paths?: string[];
@@ -93,7 +109,14 @@ export type HarnessEvent =
       preview?: ToolPreview;
       /** Every path affected when one structured edit changes multiple files. */
       paths?: string[];
+      /** Fork (L-559): how long it ran, as the provider measured it. */
+      durationMs?: number;
     }
+  /**
+   * Fork (L-560): whether the subagent this call started is working. The call
+   * itself can be long finished: a subagent may run on by itself.
+   */
+  | { type: "agent.running"; callId: string; running: boolean }
   /** Something a subagent did, mirrored onto its parent Agent tool call. */
   | {
       type: "agent.step";
@@ -111,6 +134,11 @@ export type HarnessEvent =
       /** The subagent's own name, when the provider only reveals it here. */
       agentName?: string;
       agentType?: string;
+      /** Fork (L-559): as on a tool call. */
+      startedAt?: number;
+      durationMs?: number;
+      /** Fork (L-560): the subagent may be working on after its turn ended. */
+      detached?: boolean;
     }
   | {
       type: "approval.requested";
@@ -219,6 +247,12 @@ export class TurnNotReadyError extends Error {}
 /** A live provider needs user attention; failure cleanup must retain its owner. */
 export class HarnessNeedsAttentionError extends Error {}
 
+/**
+ * Fork (L-584): the message certainly never reached the provider, so sending
+ * it again cannot run it twice. The chat marks it "Not sent" with a Resend.
+ */
+export class PromptNotSentError extends HarnessNeedsAttentionError {}
+
 export type HarnessSessionInput = {
   /** Diagnostic correlation only; never sent to a provider. */
   diagnostic?: { submissionId?: string; turnId?: string; purpose?: string };
@@ -231,6 +265,8 @@ export type HarnessSessionInput = {
   modelSettings?: Record<string, string>;
   providerAccountId?: string;
   runtimeMode: RuntimeMode;
+  /** Fork (L-583): see `core/researchOnly.ts`; wins over `runtimeMode`. */
+  researchOnly?: boolean;
   /** Keep provider context in memory; Hari owns the saved transcript. */
   ephemeral?: boolean;
   /** Persist Codex context in Hari's private Sakha store. */

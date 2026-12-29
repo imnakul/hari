@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   HarnessNeedsAttentionError,
+  PromptNotSentError,
   type SendTurnInput,
   type HarnessEvent,
 } from "../../core/types";
 import { appendUser, applyHarnessEvent, stopStreaming } from "../../core/apply";
+import { noteClaudeMcpChanged } from "./claudeMcpGeneration";
+import type { NativeMenu } from "./claudeInteractiveMenu";
 import { newSession } from "../../../../features/sessions/model/session";
 
 const mocks = vi.hoisted(() => ({
@@ -27,12 +30,19 @@ const mocks = vi.hoisted(() => ({
   dropPastes: 0,
   /** Claude's input box as Hari reads it from the screen. */
   draft: "" as string | null,
+  /** Rows of a draft taller than the screen (no box in view). */
+  tail: null as string[] | null,
   submits: [] as string[],
   outputAge: 1000,
   /** What the backend reports about native output after a paste (L-133). */
   settle: undefined as "quiet" | "noisy" | undefined,
   /** Backend phase reported by poll instead of the hook-derived one. */
   phase: undefined as string | undefined,
+  /** Claude's own menu on screen, and the keys the chat pressed in it. */
+  menu: null as NativeMenu | null,
+  menuKeys: [] as string[],
+  /** What Claude does once a menu choice is entered. */
+  onMenuEnter: undefined as (() => void) | undefined,
   seq: 0,
   exit: undefined as ((code: number | null) => void) | undefined,
 }));
@@ -59,6 +69,20 @@ vi.mock("./claudeInteractiveTerminal", () => ({
       },
       ready: mocks.ready,
       composer: () => mocks.draft,
+      draftTail: () => mocks.tail,
+      menu: () => mocks.menu,
+      pressMenuKey: async (key: string): Promise<void> => {
+        mocks.menuKeys.push(key);
+        if (!mocks.menu) return;
+        if (key === "enter") {
+          mocks.menu = null;
+          mocks.onMenuEnter?.();
+        } else
+          mocks.menu = {
+            ...mocks.menu,
+            selected: mocks.menu.selected + (key === "down" ? 1 : -1),
+          };
+      },
       inspect: () => ({
         reason: mocks.ready() ? "ready" : "prompt-mismatch",
         receivedBytes: 20,
@@ -152,9 +176,13 @@ beforeEach(() => {
   mocks.silentSend = false;
   mocks.dropPastes = 0;
   mocks.draft = "";
+  mocks.tail = null;
   mocks.submits = [];
   mocks.outputAge = 1000;
   mocks.phase = undefined;
+  mocks.menu = null;
+  mocks.menuKeys = [];
+  mocks.onMenuEnter = undefined;
   mocks.seq = 0;
   mocks.starts = [];
   mocks.hooks = [];
@@ -419,6 +447,123 @@ describe("interactive turn delivery", () => {
     expect(mocks.sends).toEqual([]);
     expect(hasInteractiveClaude("interactive-test")).toBe(true);
   });
+  describe("Claude's own menus (L-563)", () => {
+    const RESUME: NativeMenu = {
+      prompt: "This session is 5h old.",
+      options: [
+        { label: "Resume from summary" },
+        { label: "Resume full session as-is" },
+        { label: "Don't ask me again" },
+      ],
+      selected: 0,
+    };
+    const asked = (): Extract<HarnessEvent, { type: "question.asked" }> => {
+      const event = events.find((item) => item.type === "question.asked");
+      if (event?.type !== "question.asked") throw new Error("Nothing was asked");
+      return event;
+    };
+    const resolved = (): HarnessEvent[] =>
+      events.filter((event) => event.type === "question.resolved");
+    const answer = (option: string): Promise<void> =>
+      replyInteractiveClaude("interactive-test", asked().requestId, "allow", {
+        kind: "answered",
+        answers: { menu: [option] },
+      });
+
+    it("asks in the chat, enters the choice and lets the message go on", async () => {
+      mocks.silentSend = true;
+      mocks.menu = RESUME;
+      mocks.onMenuEnter = (): void =>
+        hook("UserPromptSubmit", { prompt: input().text });
+      const turn = sendInteractiveClaude(input());
+      await waitFor(() => events.some((item) => item.type === "question.asked"));
+      expect(asked().questions).toEqual([
+        {
+          id: "menu",
+          prompt: "This session is 5h old.",
+          multiSelect: false,
+          allowCustom: false,
+          options: [
+            { id: "0", label: "Resume from summary" },
+            { id: "1", label: "Resume full session as-is" },
+            { id: "2", label: "Don't ask me again" },
+          ],
+        },
+      ]);
+      // Time spent deciding is not Claude failing to pick up the message.
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(mocks.menuKeys).toEqual([]);
+      void answer("1");
+      await waitFor(() => onAccepted.mock.calls.length === 1);
+      expect(mocks.menuKeys).toEqual(["down", "enter"]);
+      expect(mocks.owner).toBe(false);
+      await settle();
+      expect(resolved()).toMatchObject([{ decision: "answered" }]);
+      finish();
+      await vi.advanceTimersByTimeAsync(1000);
+      await turn;
+      expect(mocks.sends).toEqual([]);
+    });
+    it("asks when a running Claude shows a menu instead of its prompt", async () => {
+      await running();
+      mocks.menu = { ...RESUME, selected: 2 };
+      mocks.ready.mockImplementation(() => !mocks.menu);
+      const turn = sendInteractiveClaude(input());
+      await waitFor(() => events.some((item) => item.type === "question.asked"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      void answer("0");
+      await waitFor(() => onAccepted.mock.calls.length === 1);
+      expect(mocks.menuKeys).toEqual(["up", "up", "enter"]);
+      expect(mocks.sends).toHaveLength(1);
+      finish();
+      await vi.advanceTimersByTimeAsync(1000);
+      await turn;
+    });
+    it("closes the question when it is answered in the terminal", async () => {
+      mocks.silentSend = true;
+      mocks.menu = RESUME;
+      const turn = sendInteractiveClaude(input());
+      await waitFor(() => events.some((item) => item.type === "question.asked"));
+      mocks.menu = null;
+      hook("UserPromptSubmit", { prompt: input().text });
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(resolved()).toMatchObject([{ decision: "cancelled" }]);
+      expect(mocks.menuKeys).toEqual([]);
+      finish();
+      await vi.advanceTimersByTimeAsync(1000);
+      await turn;
+    });
+    it("points to the terminal when the question is skipped, pressing nothing", async () => {
+      mocks.silentSend = true;
+      mocks.menu = RESUME;
+      const turn = sendInteractiveClaude(input()).catch(
+        (error: unknown) => error,
+      );
+      await waitFor(() => events.some((item) => item.type === "question.asked"));
+      void replyInteractiveClaude(
+        "interactive-test",
+        asked().requestId,
+        "allow",
+        { kind: "skipped" },
+      );
+      await settle();
+      expect(await turn).toBeInstanceOf(HarnessNeedsAttentionError);
+      expect(resolved()).toMatchObject([{ decision: "skipped" }]);
+      expect(mocks.menuKeys).toEqual([]);
+    });
+    it("closes the question when Claude is stopped", async () => {
+      mocks.silentSend = true;
+      mocks.menu = RESUME;
+      const turn = sendInteractiveClaude(input()).catch(
+        (error: unknown) => error,
+      );
+      await waitFor(() => events.some((item) => item.type === "question.asked"));
+      await stopInteractiveClaude("interactive-test");
+      await settle();
+      expect(await turn).toBeInstanceOf(Error);
+      expect(resolved()).toMatchObject([{ decision: "cancelled" }]);
+    });
+  });
   it.each(["first line\nsecond line", "Tabbed\tline\n\tIndented"])(
     "submits multiline input once and confirms native tab expansion (%s)",
     async (text) => {
@@ -460,7 +605,7 @@ describe("interactive turn delivery", () => {
     await turn;
     expect(mocks.starts[0]).toMatchObject({ thinkingDisplay: "highlights" });
   });
-  it("does not retry an uncertain write, even when another send is attempted", async () => {
+  it("does not retry an uncertain write while Claude's prompt is not empty", async () => {
     await running();
     mocks.sendError = true;
     const turn = sendInteractiveClaude(input()).catch(
@@ -469,10 +614,81 @@ describe("interactive turn delivery", () => {
     await waitFor(() => mocks.sends.length === 1);
     expect(String(await turn)).toContain("unconfirmed");
     expect(await turn).toBeInstanceOf(HarnessNeedsAttentionError);
+    // It may have arrived, so the chat must not offer it as "Not sent".
+    expect(await turn).not.toBeInstanceOf(PromptNotSentError);
     expect(hasInteractiveClaude("interactive-test")).toBe(true);
-    await expect(sendInteractiveClaude(input())).rejects.toThrow("unconfirmed");
+    mocks.ready.mockReturnValue(false);
+    const refused = await sendInteractiveClaude(input()).catch(
+      (error: unknown) => error,
+    );
+    expect(String(refused)).toContain("unconfirmed");
+    expect(refused).toBeInstanceOf(PromptNotSentError);
     expect(mocks.sends).toHaveLength(1);
+    expect(mocks.starts).toHaveLength(1);
     expect(onAccepted).not.toHaveBeenCalled();
+  });
+  it("sends the next message by itself once Claude's prompt is empty again (L-584)", async () => {
+    await running();
+    mocks.sendError = true;
+    await sendInteractiveClaude(input()).catch(() => undefined);
+    mocks.sendError = false;
+    const turn = sendInteractiveClaude(input({ text: "next one" }));
+    await waitFor(() => onAccepted.mock.calls.length === 1);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn;
+    expect(mocks.sends).toEqual(["first line\nsecond line", "next one"]);
+  });
+  it("reads a message taller than the terminal by its last rows (L-584)", async () => {
+    await running();
+    const text = Array.from({ length: 90 }, (_, i) => `step ${i} of the plan`).join("\n");
+    mocks.dropPastes = 1; // No box in view, so nothing to read there.
+    const turn = sendInteractiveClaude(input({ text }));
+    await waitFor(() => mocks.sends.length === 1);
+    mocks.draft = null;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mocks.submits).toEqual([]);
+    mocks.tail = text.split("\n").slice(50);
+    await waitFor(() => mocks.submits.length === 1);
+    expect(mocks.submits).toEqual(["enter"]);
+    hook("UserPromptSubmit", { prompt: text });
+    await waitFor(() => onAccepted.mock.calls.length === 1);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn;
+  });
+  it("starts Claude afresh when an unsent message still sits in its prompt (L-584)", async () => {
+    await running();
+    const text = "first line\nsecond line";
+    mocks.outputAge = 0; // Never settles, so Enter is never pressed.
+    const failed = sendInteractiveClaude(input({ text })).catch(
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(21000);
+    expect(await failed).toBeInstanceOf(PromptNotSentError);
+    expect(mocks.submits).toEqual([]);
+    mocks.ready.mockReturnValue(false);
+    const again = sendInteractiveClaude(input({ text }));
+    await waitFor(() => onAccepted.mock.calls.length === 1);
+    expect(mocks.starts).toHaveLength(2);
+    expect(mocks.starts[1]).toMatchObject({ resume: true, prompt: { text } });
+    mocks.ready.mockReturnValue(true);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    await again;
+  });
+  it("counts a message whose image paths Claude turned into images as delivered (L-584)", async () => {
+    await running();
+    const text = 'also, remove those "C:\\shots\\a 1.png" C:\\shots\\b.png';
+    mocks.silentSend = true;
+    const turn = sendInteractiveClaude(input({ text }));
+    await waitFor(() => mocks.submits.length === 1);
+    hook("UserPromptSubmit", { prompt: "a[Image #1] [Image #2] lso, remove those " });
+    await waitFor(() => onAccepted.mock.calls.length === 1);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn;
+    expect(events.some((event) => event.type === "externalTurn.started")).toBe(false);
   });
   it("sends again after Return to chat confirms the terminal was reviewed", async () => {
     await running();
@@ -480,10 +696,12 @@ describe("interactive turn delivery", () => {
     await sendInteractiveClaude(input()).catch(() => undefined);
     mocks.sendError = false;
     // Before the review, a resend still names the way out and pastes nothing.
+    mocks.ready.mockReturnValue(false);
     await expect(sendInteractiveClaude(input())).rejects.toThrow(
       "Return to chat",
     );
     expect(mocks.sends).toHaveLength(1);
+    mocks.ready.mockReturnValue(true);
     await returnInteractiveClaudeToChat("interactive-test");
     const turn = sendInteractiveClaude(input({ text: "reviewed" }));
     await waitFor(() => onAccepted.mock.calls.length === 1);
@@ -639,7 +857,6 @@ describe("interactive turn delivery", () => {
     await expect(
       returnInteractiveClaudeToChat("interactive-test"),
     ).rejects.toThrow();
-    mocks.ready.mockReturnValue(true);
     mocks.sendError = false;
     await expect(sendInteractiveClaude(input())).rejects.toThrow("unconfirmed");
     expect(mocks.sends).toHaveLength(1);
@@ -898,6 +1115,15 @@ describe("interactive turn delivery", () => {
     expect(mocks.owner).toBe(true);
     expect(mocks.sends).toHaveLength(0);
   });
+  it("says why a private chat or an orchestration lead can't run Interactive (L-543)", async () => {
+    await expect(sendInteractiveClaude(input({ ephemeral: true }))).rejects.toThrow(
+      "Private chats can't run Interactive",
+    );
+    await expect(sendInteractiveClaude(input({ leadsAgents: true }))).rejects.toThrow(
+      "An orchestration lead can't run Interactive yet",
+    );
+    expect(mocks.sends).toHaveLength(0);
+  });
   it("still requires Return to chat while the native terminal holds a draft", async () => {
     await running();
     mocks.owner = true;
@@ -931,6 +1157,23 @@ describe("interactive turn delivery", () => {
     expect(calls.indexOf("claude_interactive_stop")).toBeLessThan(
       calls.lastIndexOf("claude_interactive_start"),
     );
+  });
+  it("restarts on the same conversation after MCP servers change", async () => {
+    const first = sendInteractiveClaude(input());
+    await waitFor(() => onAccepted.mock.calls.length === 1);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    await first;
+    const nativeId = mocks.starts[0].nativeId;
+    noteClaudeMcpChanged();
+    const second = sendInteractiveClaude(input());
+    await waitFor(() => onAccepted.mock.calls.length === 2);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    await second;
+    expect(mocks.starts).toHaveLength(2);
+    expect(mocks.starts[1]).toMatchObject({ resume: true, nativeId });
+    expect(mocks.sends).toEqual([]);
   });
   it("fails remote/headless mode before launching a local process", async () => {
     mocks.headless.mockReturnValue(true);
@@ -1470,6 +1713,91 @@ describe("interactive observation and parking", () => {
     expect(events.some((event) => event.type === "session.error")).toBe(false);
     expect(onAccepted).toHaveBeenCalledTimes(1);
   });
+  // Fork (L-572): the reply's own Stop may already leave the ended task out.
+  it.each([
+    ["an ended task", "<status>completed</status>"],
+    ["a Monitor event", "<event>build failed</event>"],
+  ])("keeps the chat open when %s reports as a reply ends", async (_name, body) => {
+    const turn = sendInteractiveClaude(input());
+    await waitFor(() => onAccepted.mock.calls.length === 1);
+    hook("Stop", { background_tasks: [], session_crons: [] });
+    const notification = `<task-notification>\n<task-id>shell1</task-id>\n${body}\n</task-notification>`;
+    hook("UserPromptSubmit", { prompt: notification });
+    mocks.lines.push(
+      JSON.stringify({
+        type: "assistant",
+        uuid: "first-final",
+        message: { content: [{ type: "text", text: "Initial reply" }] },
+      }),
+      JSON.stringify({
+        type: "user",
+        uuid: "notification",
+        message: { content: notification },
+      }),
+      JSON.stringify({
+        type: "assistant",
+        uuid: "automatic-final",
+        message: { content: [{ type: "text", text: "Background reply" }] },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn;
+    expect(events).toContainEqual({
+      type: "message.delta",
+      text: "Initial reply",
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "externalTurn.event",
+        event: { type: "message.delta", text: "Background reply" },
+      }),
+    );
+    expect(events.some((event) => event.type === "session.error")).toBe(false);
+  });
+  it("ends an accepted turn instead of locking when another prompt follows it (L-572)", async () => {
+    const turn = sendInteractiveClaude(input());
+    await waitFor(() => onAccepted.mock.calls.length === 1);
+    hook("UserPromptSubmit", { prompt: "Typed in the terminal" });
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn;
+    expect(events.some((event) => event.type === "session.error")).toBe(false);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "externalTurn.started",
+        text: "Typed in the terminal",
+      }),
+    );
+  });
+  it("keeps waiting for our prompt while Claude answers a background note first (L-572)", async () => {
+    await idle();
+    const original = mocks.invoke.getMockImplementation()!;
+    const notification =
+      "<task-notification>\n<task-id>shell1</task-id>\n<status>completed</status>\n</task-notification>";
+    mocks.invoke.mockImplementation(
+      async (command: string, args: Record<string, unknown>) => {
+        if (command === "claude_interactive_send") {
+          hook("UserPromptSubmit", { prompt: notification });
+          mocks.silentSend = true;
+        }
+        return original(command, args);
+      },
+    );
+    const turn = sendInteractiveClaude(input({ text: "next" }));
+    await waitFor(() => mocks.sends.at(-1) === "next");
+    await vi.advanceTimersByTimeAsync(3000);
+    mocks.draft = ""; // Claude took the message and queued it.
+    await vi.advanceTimersByTimeAsync(40_000);
+    hook("Stop", { background_tasks: [], session_crons: [] });
+    await vi.advanceTimersByTimeAsync(1000);
+    hook("UserPromptSubmit", { prompt: "next" });
+    await vi.advanceTimersByTimeAsync(1000);
+    finish();
+    await vi.advanceTimersByTimeAsync(3000);
+    await turn;
+    mocks.silentSend = false;
+    expect(onAccepted).toHaveBeenCalledTimes(2);
+    expect(events.some((event) => event.type === "session.error")).toBe(false);
+  });
   it("explicit bulk idle Stop uses all safety gates without waiting for the auto-shutdown interval", async () => {
     await idle();
     mocks.parked = true;
@@ -1584,6 +1912,56 @@ describe("interactive observation and parking", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await next.catch(() => undefined);
   });
+  it("stops waiting on a subagent the Stop snapshot no longer lists (L-516)", async () => {
+    await idle();
+    hook("SubagentStart", { agent_id: "wf1" });
+    await vi.advanceTimersByTimeAsync(1600);
+    const stops = () =>
+      mocks.invoke.mock.calls.filter(([cmd]) => cmd === "claude_interactive_stop").length;
+    const before = stops();
+    // The subagent was stopped, so Claude never sends its SubagentStop; the
+    // snapshot on the next Stop is what says it is gone.
+    finish();
+    await vi.advanceTimersByTimeAsync(1600);
+    const turn = sendInteractiveClaude(input({ model: "claude:opus-5-5", text: "after the stop" }));
+    await waitFor(() => mocks.starts.length === 2);
+    expect(stops()).toBe(before + 1);
+    expect(mocks.starts[1].model).toContain("opus");
+    expect(events.some((event) => event.type === "status" && event.text.includes("background"))).toBe(false);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn.catch(() => undefined);
+  });
+  it("keeps waiting on a subagent the Stop snapshot still lists as running (L-516)", async () => {
+    await idle();
+    hook("SubagentStart", { agent_id: "wf2" });
+    hook("Stop", {
+      background_tasks: [{ id: "wf2", type: "subagent", status: "running", description: "review:bugs" }],
+      session_crons: [],
+    });
+    await vi.advanceTimersByTimeAsync(1600);
+    const stops = () =>
+      mocks.invoke.mock.calls.filter(([cmd]) => cmd === "claude_interactive_stop").length;
+    const before = stops();
+    const turn = sendInteractiveClaude(input({ model: "claude:opus-5-5", text: "while it runs" }));
+    await waitFor(() => onAccepted.mock.calls.length === 2);
+    hook("Stop", {
+      background_tasks: [{ id: "wf2", type: "subagent", status: "running", description: "review:bugs" }],
+      session_crons: [],
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn;
+    expect(stops()).toBe(before);
+    expect(
+      events.some((event) => event.type === "status" && event.text.includes("review:bugs")),
+    ).toBe(true);
+    hook("SubagentStop", { agent_id: "wf2" });
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(events.filter((e) => e.type === "background.updated").at(-1)).toEqual({
+      type: "background.updated",
+      tasks: [],
+    });
+  });
   it("rejects a historical fork before launch so the existing copied-context fallback can run", async () => {
     await expect(
       sendInteractiveClaude(
@@ -1627,5 +2005,261 @@ describe("interactive observation and parking", () => {
         "No prompt was sent",
       );
     expect(mocks.sends).toHaveLength(1);
+  });
+});
+
+describe("live rows, interrupts and model switches (L-554, L-556, L-557)", () => {
+  const saved = (uuid: string, text: string): string =>
+    JSON.stringify({
+      type: "assistant",
+      uuid,
+      message: { content: [{ type: "text", text }] },
+    });
+  const texts = (type: "message.preview" | "message.delta"): string[] =>
+    events.flatMap((e) => {
+      const event = e.type === "externalTurn.event" ? e.event : e;
+      return event.type === type ? [event.text] : [];
+    });
+  const statuses = (): string[] =>
+    events.flatMap((e) => (e.type === "status" ? [e.text] : []));
+  async function open(): Promise<{ done: () => boolean; turn: Promise<void> }> {
+    let done = false;
+    const turn = sendInteractiveClaude(input()).then(() => {
+      done = true;
+    });
+    await waitFor(() => onAccepted.mock.calls.length === 1);
+    return { done: () => done, turn };
+  }
+
+  it("shows text and tools before they are saved, but not a subagent's", async () => {
+    const { turn } = await open();
+    mocks.phase = "busy";
+    hook("MessageDisplay", { message_id: "m1", delta: "Hello\n", final: true });
+    hook("PreToolUse", { tool_use_id: "t1", tool_name: "Read", tool_input: {} });
+    hook("PreToolUse", {
+      agent_id: "agent-1",
+      tool_use_id: "t2",
+      tool_name: "Read",
+      tool_input: {},
+    });
+    await settle();
+    expect(texts("message.preview")).toEqual(["Hello\n"]);
+    expect(
+      events.flatMap((e) => (e.type === "tool.started" ? [e.callId] : [])),
+    ).toEqual(["t1"]);
+    expect(texts("message.delta")).toEqual([]);
+    mocks.lines.push(saved("a", "Hello"));
+    mocks.phase = undefined;
+    hook("Stop", {
+      last_assistant_message: "Hello",
+      background_tasks: [],
+      session_crons: [],
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn;
+    expect(texts("message.delta")).toEqual(["Hello"]);
+  });
+
+  it("leaves live rows alone when no turn is open", async () => {
+    await running();
+    events = [];
+    hook("MessageDisplay", { message_id: "m1", delta: "Late\n", final: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(texts("message.preview")).toEqual([]);
+  });
+
+  it("holds an autonomous reply's rows until the turn before it has ended", async () => {
+    const { turn } = await open();
+    hook("Stop", {
+      last_assistant_message: "Started it",
+      background_tasks: [{ id: "shell1", status: "running" }],
+      session_crons: [],
+    });
+    const notification =
+      "<task-notification>\n<task-id>shell1</task-id>\n<status>completed</status>\n</task-notification>";
+    hook("UserPromptSubmit", { prompt: notification });
+    hook("MessageDisplay", { message_id: "m2", delta: "It ended\n", final: true });
+    mocks.phase = "busy";
+    await settle();
+    expect(texts("message.preview")).toEqual([]);
+    mocks.lines.push(
+      saved("a", "Started it"),
+      JSON.stringify({
+        type: "user",
+        uuid: "note",
+        message: { content: notification },
+      }),
+    );
+    await settle();
+    await turn;
+    const start = events.findIndex((e) => e.type === "externalTurn.started");
+    const preview = events.findIndex(
+      (e) =>
+        e.type === "externalTurn.event" && e.event.type === "message.preview",
+    );
+    expect(start).toBeGreaterThan(-1);
+    expect(preview).toBeGreaterThan(start);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(events.some((e) => e.type === "externalTurn.finished")).toBe(false);
+    mocks.phase = undefined;
+    mocks.lines.push(saved("b", "It ended"));
+    hook("Stop", {
+      last_assistant_message: "It ended",
+      background_tasks: [],
+      session_crons: [],
+    });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(events.some((e) => e.type === "externalTurn.finished")).toBe(true);
+    expect(texts("message.delta")).toEqual(["Started it", "It ended"]);
+  });
+
+  it("ends an interrupted turn, says who stopped it and keeps the partial reply", async () => {
+    const { turn } = await open();
+    hook("MessageDisplay", { message_id: "m1", delta: "Half\n" });
+    hook("Interrupt", { source: "user", reason: "stop", via: "terminal" });
+    mocks.lines.push(
+      saved("a", "Half\nof a"),
+      JSON.stringify({
+        type: "user",
+        uuid: "stopped",
+        message: {
+          content: [{ type: "text", text: "[Request interrupted by user]" }],
+        },
+      }),
+    );
+    // A hook that was still on its way must not reopen the turn.
+    await settle();
+    hook("MessageDisplay", { message_id: "m9", delta: "Late\n" });
+    await vi.advanceTimersByTimeAsync(1500);
+    await turn;
+    expect(statuses()).toContain("Stopped in the terminal");
+    expect(texts("message.delta")).toEqual(["Half\nof a"]);
+    expect(texts("message.preview")).toEqual(["Half\n"]);
+  });
+
+  it("does not let a late interrupt end the turn after it", async () => {
+    const { done, turn } = await open();
+    mocks.phase = "busy";
+    hook("Interrupt", { source: "user", reason: "stop", via: "terminal" });
+    hook("MessageDisplay", { message_id: "m1", delta: "Fresh\n", final: true });
+    mocks.phase = "ready";
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(done()).toBe(false);
+    // Claude's own record settles it if the turn was interrupted after all.
+    mocks.lines.push(
+      JSON.stringify({
+        type: "user",
+        uuid: "stopped",
+        message: { content: "[Request interrupted by user for tool use]" },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1500);
+    await turn;
+    expect(done()).toBe(true);
+  });
+
+  it("ignores an interrupt once the turn has ended", async () => {
+    await running();
+    events = [];
+    hook("Interrupt", { source: "user", reason: "stop", via: "terminal" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(statuses()).toEqual([]);
+  });
+
+  it("reports only a model change Claude made by itself", async () => {
+    const { turn } = await open();
+    const change = {
+      from_model: "claude-opus-5-6",
+      to_model: "claude-sonnet-5-6[1m]",
+    };
+    hook("PostModelSwitch", { ...change, source: "command" });
+    hook("PostModelSwitch", { ...change, source: "auto" });
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn;
+    expect(statuses()).toEqual([
+      "Claude Code switched models by itself: Opus 5.6 → Sonnet 5.6",
+    ]);
+  });
+});
+
+describe("subagents at work and the context size (L-560, L-561)", () => {
+  const agentStates = (): boolean[] =>
+    events.flatMap((e) => (e.type === "agent.running" ? [e.running] : []));
+  const contexts = (): (number | undefined)[] =>
+    events.flatMap((e) => (e.type === "context" ? [e.window] : []));
+  const agentTool = (name: string): void =>
+    hook(name, {
+      agent_id: "a1",
+      parent_tool_use_id: "spawn",
+      tool_use_id: "s1",
+      tool_name: "Read",
+      tool_input: { file_path: "/repo/a.ts" },
+      context_window: { context_window_size: 200_000 },
+    });
+
+  it("shows a subagent's steps on its call, also after the reply ended", async () => {
+    await running();
+    events = [];
+    hook("SubagentStart", { agent_id: "a1" });
+    agentTool("PreToolUse");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(agentStates()).toContain(true);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "agent.step",
+        callId: "spawn",
+        stepId: "s1",
+        status: "in_progress",
+        detached: true,
+      }),
+    );
+    // Its own context size says nothing about the chat's.
+    expect(contexts()).toEqual([]);
+    hook("SubagentStop", { agent_id: "a1" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(agentStates().at(-1)).toBe(false);
+  });
+
+  it("clears a running subagent when Claude is stopped", async () => {
+    await running();
+    hook("SubagentStart", { agent_id: "a1" });
+    agentTool("PreToolUse");
+    await vi.advanceTimersByTimeAsync(2000);
+    await stopInteractiveClaude("interactive-test", true);
+    expect(agentStates().at(-1)).toBe(false);
+  });
+
+  it("uses the size Claude reports for the chat's own model", async () => {
+    const turn = sendInteractiveClaude(input());
+    await waitFor(() => onAccepted.mock.calls.length === 1);
+    mocks.phase = "busy";
+    const root = {
+      tool_use_id: "t1",
+      tool_name: "Read",
+      tool_input: {},
+      context_window: { context_window_size: 1_000_000 },
+    };
+    hook("PreToolUse", root);
+    hook("PostToolUse", { ...root, duration_ms: 5 });
+    mocks.lines.push(
+      JSON.stringify({
+        type: "assistant",
+        uuid: "a",
+        message: {
+          model: "claude-sonnet-5",
+          usage: { input_tokens: 1000, output_tokens: 10 },
+          content: [{ type: "text", text: "Hi" }],
+        },
+      }),
+    );
+    await settle();
+    // Told once for the two hooks, then with every new level.
+    expect(contexts().length).toBeGreaterThanOrEqual(2);
+    expect(new Set(contexts())).toEqual(new Set([1_000_000]));
+    mocks.phase = undefined;
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    await turn;
   });
 });

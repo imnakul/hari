@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { claudeMcpGeneration } from "./claudeMcpGeneration";
 import { claudeMeasurement, finiteCount } from "../../../../features/debug-inspector/model/trace";
 import { parseClaudeContextUsage } from "./claudeProtocol";
 import type { NativeContextBreakdown } from "../../../../features/sessions/model/contextBreakdown";
@@ -101,6 +102,7 @@ import {
   type ClaudeSessionRule,
 } from "./claudeProtocol";
 import { isAgentToolName } from "../../core/preview";
+import { plainAtSigns, researchToolAllowed } from "../../core/researchOnly";
 import { joinStreamText, snapshotRemainder } from "../../core/streamText";
 import {
   questionPromptTitle,
@@ -192,6 +194,8 @@ type Live = {
   initializeRequestId?: string;
   providerAccountId?: string;
   runtimeMode: RuntimeMode;
+  /** Fork (L-583): every request is decided by `researchToolAllowed`, never shown. */
+  researchOnly: boolean;
   planning: boolean;
   settingsKey: string;
   liveKey: ClaudeLiveKey;
@@ -330,56 +334,27 @@ async function discoverClaudeMcpServers(
   const rows = await invoke<ClaudeMcpDiscoveryRow[]>("mcp_discover", { cwd });
   if (!Array.isArray(rows)) return { configured: [], enabled: [] };
   const enabled = new Map<string, boolean>();
-  const userOff = new Set<string>();
-  const otherOn = new Set<string>();
   for (const row of rows) {
     if (row.provider !== "claude" || typeof row.name !== "string") continue;
     enabled.set(
       row.name,
       (enabled.get(row.name) ?? true) && row.enabled !== false,
     );
-    if (row.scope === "user" && row.enabled === false) userOff.add(row.name);
-    else if (row.enabled !== false) otherOn.add(row.name);
   }
   return {
     configured: [...enabled.keys()],
     enabled: [...enabled]
       .filter(([, isEnabled]) => isEnabled)
       .map(([name]) => name),
-    // Fork (L-362): Claude's own servers not switched on for this project.
-    // A project or local server of the same name keeps running.
-    off: [...userOff].filter((name) => !otherOn.has(name)).sort(),
   };
 }
 
 type ClaudeMcpServers = {
   configured: string[];
   enabled: string[];
-  off?: string[];
 };
 
-/**
- * Fork (L-362): the servers Claude is told not to start in this folder. Read
- * once per folder; Settings → MCP forgets the answer when a switch changes.
- */
-const offServersByCwd = new Map<string, string[]>();
-async function claudeOffServers(cwd: string): Promise<string[]> {
-  const known = offServersByCwd.get(cwd);
-  if (known) return known;
-  let off: string[] = [];
-  try {
-    off = (await resolveClaudeMcpServersImpl(cwd)).off ?? [];
-  } catch {
-    // Unreadable settings leave every server on, as Claude would.
-  }
-  offServersByCwd.set(cwd, off);
-  return off;
-}
-
-/** Fork (L-362): a tool was switched on or off; the next message reads again. */
-export function forgetClaudeOffServers(): void {
-  offServersByCwd.clear();
-}
+export { noteClaudeMcpChanged } from "./claudeMcpGeneration";
 let resolveClaudeMcpServersImpl = discoverClaudeMcpServers;
 
 /** Test seam. */
@@ -837,12 +812,9 @@ async function ensureLiveUncoalesced(
     });
   }
   const settingsKey = settingsKeyFor(input);
-  // Awaited only on a folder's first message, or after a switch changed.
-  const offServers =
-    offServersByCwd.get(input.cwd) ?? (await claudeOffServers(input.cwd));
   const liveKey = {
     ...claudeLiveKey(input, loadClaudeHooks()),
-    offServers: offServers.join(","),
+    mcpGeneration: String(claudeMcpGeneration()),
   };
   const planning = input.intent === "plan";
   const existing = liveByThread.get(input.sessionId);
@@ -944,7 +916,6 @@ async function ensureLiveUncoalesced(
     input,
     canResume ? resume?.sessionId : undefined,
     claudeSessionId,
-    offServers,
   );
   const fork = !canResume && input.fork ? input.fork : undefined;
   const spawnArgs = buildClaudeSpawnArgs(
@@ -969,6 +940,7 @@ async function ensureLiveUncoalesced(
     ...(nativeResumeSessionId ? { nativeResumeSessionId } : {}),
     providerAccountId: input.providerAccountId,
     runtimeMode: input.runtimeMode,
+    researchOnly: input.researchOnly === true,
     planning,
     settingsKey,
     liveKey,
@@ -1155,7 +1127,7 @@ async function runTurn(live: Live, input: SendTurnInput): Promise<void> {
   if (live.exited) throw new Error("Claude Code exited");
   const effort = input.modelSettings?.effort;
   const message = buildClaudeUserMessage({
-    text: input.text,
+    text: input.researchOnly ? plainAtSigns(input.text) : input.text,
     attachments: input.attachments,
     effort,
     humanAuthored: input.humanAuthored,
@@ -1925,6 +1897,18 @@ async function handleControlRequest(
         toClaudePermissionResult("deny", input),
       ),
     ).catch(() => undefined);
+    return;
+  }
+
+  if (live.researchOnly) {
+    const allowed = researchToolAllowed(toolName, input, live.cwd);
+    await writeJson(
+      sessionId,
+      buildControlResponse(
+        control.requestId,
+        toClaudePermissionResult(allowed ? "allow" : "deny", input),
+      ),
+    );
     return;
   }
 
@@ -3043,7 +3027,6 @@ function launchOptions(
   input: HarnessSessionInput,
   resume: string | undefined,
   sessionId: string,
-  offServers: string[] = [],
 ): {
   model?: string;
   effort?: string;
@@ -3052,6 +3035,7 @@ function launchOptions(
   sessionId?: string;
   settings?: ClaudeCliSettings;
   allowedTools?: string[];
+  researchOnly?: boolean;
 } {
   const native = nativeModelId(input.model);
   const effortRaw = input.modelSettings?.effort;
@@ -3069,22 +3053,20 @@ function launchOptions(
   if (!loadClaudeHooks()) {
     settings.disableAllHooks = true;
   }
-  if (offServers.length > 0) {
-    settings.deniedMcpServers = offServers.map((serverName) => ({
-      serverName,
-    }));
-  }
   return {
     model: resolveClaudeApiModelId(native, context),
     effort: normalizeClaudeCliEffort(effortRaw, native),
-    permissionMode:
-      input.intent === "plan"
+    permissionMode: input.researchOnly
+      ? "default"
+      : input.intent === "plan"
         ? "plan"
         : runtimeModeToPermission(input.runtimeMode),
     resume,
     sessionId: resume ? undefined : sessionId,
     settings: Object.keys(settings).length > 0 ? settings : undefined,
-    allowedTools: claudeAllowedTools(input),
+    ...(input.researchOnly
+      ? { researchOnly: true, allowedTools: ["WebSearch", "WebFetch"] }
+      : { allowedTools: claudeAllowedTools(input) }),
   };
 }
 

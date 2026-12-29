@@ -1,4 +1,16 @@
-import { HarnessNeedsAttentionError } from "../integrations/harness/core/types";
+import {
+  HarnessNeedsAttentionError,
+  PromptNotSentError,
+} from "../integrations/harness/core/types";
+import { TOAST_TOP } from "../shared/lib/layers";
+import {
+  dismissUnsent,
+  markNotSent,
+  resendPlan,
+  unsentNotices,
+  withoutFailedTurn,
+  type NotSent,
+} from "../features/sessions/model/unsentMessage";
 import { turnLostHistory } from "../features/sessions/model/missingHistory";
 import { nextSubmissionIdentity, recordTrace, sessionContext } from "../features/debug-inspector/model/trace";
 import {
@@ -28,6 +40,9 @@ import { checkMobileApproval } from "../features/mobile/model/mobileApproval";
 import { sessionConversationPage } from "../features/agent-app/model/sessionConversation";
 import { useMobileWorkspace } from "../features/mobile/hooks/useMobileWorkspace";
 import { useAsideLink } from "../features/aside-link/hooks/useAsideLink";
+import { saveChecksFromReply } from "../features/checks/model/checkItems";
+import { useFollowing } from "../features/following/hooks/useFollowing";
+import { followFromReply } from "../features/following/model/followCheck";
 import { ASIDE_HARNESSES } from "../features/aside-link/model/asideModels";
 import { asideChatFor } from "../features/aside-link/model/asideConversations";
 import { resumeInAside } from "../features/aside-link/model/asideResume";
@@ -198,6 +213,12 @@ import {
 } from "../features/sakhas/ui/SakhaOverview";
 import { SakhaSettingsDialog } from "../features/sakhas/ui/SakhaSettingsDialog";
 import { SakhaActivityView } from "../features/sakhas/ui/SakhaActivityView";
+import { ResourceSavedToast } from "../features/resources/ui/ResourceSavedToast";
+import { useResourcesBackground } from "../features/resources/ui/useResourceCapture";
+import { resourcesToolContext } from "../features/resources/model/resourceTool";
+import { resourcesToolHost } from "../features/resources/model/resourceToolHost";
+import { useResourceAnalysis } from "./hooks/useResourceAnalysis";
+import { OPEN_RESOURCES_EVENT } from "../features/resources/model/resourceNotice";
 import {
   launchedSessionState,
   sakhaSpawnedSessions,
@@ -205,6 +226,7 @@ import {
   type LaunchedSessionState,
   type LaunchedSessionView,
 } from "../features/sakhas/model/sakhaSpawnedSessions";
+import { withoutSharedNotes } from "../features/sessions/model/sharedNotes";
 import { groupSakhaTurns } from "../features/sessions/model/transcriptActivity";
 import {
   resolveSakhaActivity,
@@ -426,6 +448,7 @@ import {
 import {
   applyHarnessEvent,
   applyHarnessEvents,
+  outlivesTurn,
   finishExternalTurn,
   appendUser,
   appendSteerUser,
@@ -506,23 +529,23 @@ import {
   supportsBtwHarness,
 } from "../features/sessions/model/btw";
 
+import { trackSessionEdits } from "../features/sessions/model/sessionEditTracking";
 import { isEditTool } from "../integrations/harness/core/preview";
 import { sessionEditPaths } from "../features/sessions/model/checkpointEdits";
 import { useSessionChangeTotals } from "../features/sessions/ui/SessionReview";
 import {
   createEditedResendAttempt,
   createEditedResendCoordinator,
+  lastUserTurnBlock,
 } from "../features/sessions/model/editLastTurn";
 import {
   beginSessionTurn,
   finishSessionTurn,
   applySessionCheckpoint,
-  captureSessionCheckpoint,
   forgetSessionCheckpoint,
   flushSessionCheckpoint,
   keepSessionChanges,
   notifyReviewChanged,
-  prepareSessionCheckpoint,
   sessionCheckpointCleanupSafe,
 } from "../features/sessions/model/checkpoint";
 import { notifyDirsChanged } from "../features/files/model/fileTree";
@@ -541,6 +564,7 @@ import {
   preferredModelSettings,
   resolveModel,
   saveLastModelSettings,
+  withoutClaudeExecution,
   saveRecentModelChoice,
 } from "../features/sessions/model/models";
 
@@ -638,6 +662,7 @@ import {
   hasInteractiveClaude,
   interactiveClaudeExternalTurn,
   returnInteractiveClaudeToChat,
+  stopInteractiveBackgroundTask,
 } from "../integrations/harness/providers/claude/claudeInteractive";
 import {
   interactiveTerminalSnapshot,
@@ -768,6 +793,7 @@ import { useUnseenReplyCounts } from "../features/sessions/hooks/useUnseenReplyC
 import {
   loadNotificationsEnabled,
   NOTIFICATION_CLICK_EVENT,
+  announceSessionFailed,
   announceSessionFinished,
   probeNotificationPermission,
   setWindowFocused,
@@ -799,7 +825,8 @@ import {
   consumeOperatorCommand,
   operatorEnabledInThread,
   tasksEnabledInThread,
-  visualEnabledInThread,
+  visualModeInThread,
+  visualThreadStarted,
 } from "../features/sessions/model/operatorCommand";
 import { linkTaskTurn, updateSessionPanel } from "../features/sessions/model/sessionPanel";
 import {
@@ -812,11 +839,13 @@ import {
 } from "../features/tasks/sessionTasks";
 import {
   forgetVisualContext,
+  loadVisualDefault,
   recordVisualContext,
   visualContextDue,
   visualContextReceipt,
-  visualModeContext,
+  type VisualMode,
 } from "../features/visual/model/visualAnswers";
+import { recordVisualCost, visualTurnCost } from "../features/visual/model/visualCost";
 import { planSendAsTask, sendAsTask } from "../features/tasks/sendAsTask";
 import {
   GO_ON_DEFAULT_CAP,
@@ -1043,6 +1072,7 @@ import { OPEN_PROVIDER_SETTINGS_EVENT } from "../features/providers/ui/ProviderC
 import { preloadNavigationWhenIdle } from "./model/preloadNavigation";
 import { requestTranscriptJump } from "../features/sessions/model/transcriptJump";
 import type { SettingsAnchor } from "../features/settings/ui/SettingsView";
+import { OPEN_CLOUD_SYNC_EVENT } from "../features/cloud-sync/model/cloudSync";
 import {
   OPEN_CONNECTIONS_EVENT,
   OPEN_REMOTE_PROJECT_EVENT,
@@ -1108,6 +1138,7 @@ import {
   loadCollapsedProjectRailMode,
   loadFileTabMode,
   loadLiveAgentsEnabled,
+  loadLearnEnabled,
   loadNotesEnabled,
   loadSessionManagerInSidebar,
   loadSakhasEnabled,
@@ -1122,6 +1153,7 @@ import {
   saveSettingsSection,
   saveAutosave,
   subscribeLiveAgentsEnabled,
+  subscribeLearnEnabled,
   subscribeNotesEnabled,
   subscribeSessionManagerInSidebar,
   type CollapsedProjectRailMode,
@@ -1258,6 +1290,20 @@ const NotesView = lazySurface(
     return { default: module.NotesView };
   },
   { suspense: false },
+);
+// Fork (L-529): the Resources library.
+const ResourcesView = lazySurface(
+  async () => {
+    const module = await import("../features/resources/ui/ResourcesView");
+    return { default: module.ResourcesView };
+  },
+);
+// Fork (L-565): practise design, product and technical words.
+const LearnView = lazySurface(
+  async () => {
+    const module = await import("../features/learn/ui/LearnView");
+    return { default: module.LearnView };
+  },
 );
 const ActivityView = lazySurface(
   async () => {
@@ -1866,7 +1912,7 @@ function Workspace({
     useState<InboxSessionPortal | null>(null);
   const openingInboxSessions = useRef(new Map<string, Promise<string>>());
   const [recordsViewOpen, setRecordsViewOpen] = useState(false);
-  const [recordKind, setRecordKind] = useState<"notes" | "tasks" | "kanban" | "activity">(
+  const [recordKind, setRecordKind] = useState<"notes" | "tasks" | "kanban" | "activity" | "resources" | "learn">(
     "notes",
   );
   /** The shared session composer in a modal: Session Manager drafts, or Task Manager "Work on…" (`task`). */
@@ -1880,6 +1926,8 @@ function Workspace({
   const boardOpen = recordsViewOpen && recordKind === "kanban";
   const notesViewOpen = recordsViewOpen && recordKind === "notes";
   const activityViewOpen = recordsViewOpen && recordKind === "activity";
+  const resourcesViewOpen = recordsViewOpen && recordKind === "resources";
+  const learnViewOpen = recordsViewOpen && recordKind === "learn";
   const [boardWorkspaceHost, setBoardWorkspaceHost] =
     useState<HTMLElement | null>(null);
   const [boardPaneVisible, setBoardPaneVisible] = useState(false);
@@ -1962,6 +2010,11 @@ function Workspace({
     () => true,
   );
   const trackerEnabled = useTrackerEnabled();
+  const learnEnabled = useSyncExternalStore(
+    subscribeLearnEnabled,
+    loadLearnEnabled,
+    () => false,
+  );
   // Logs each prompt and finished turn for Activity; a no-op while it is off.
   useActivityRecorder(sessions);
   const liveAgentsEnabled = useSyncExternalStore(
@@ -2061,7 +2114,7 @@ function Workspace({
     search: false,
     inbox: false,
     notes: false,
-    recordKind: "notes" as "notes" | "tasks" | "kanban" | "activity",
+    recordKind: "notes" as "notes" | "tasks" | "kanban" | "activity" | "resources" | "learn",
     automations: false,
     whiteboard: false,
     share: false,
@@ -2420,6 +2473,10 @@ function Workspace({
     if (!trackerEnabled && recordKind === "activity") setRecordsViewOpen(false);
   }, [trackerEnabled, recordKind]);
 
+  useEffect(() => {
+    if (!learnEnabled && recordKind === "learn") setRecordsViewOpen(false);
+  }, [learnEnabled, recordKind]);
+
   useEffect(
     () =>
       preloadNavigationWhenIdle([
@@ -2555,7 +2612,10 @@ function Workspace({
           const previous = sessionsRef.current;
           const textOnly = [...batches.values()].every((events) =>
             events.every(
-              (event) => event.type === "message.delta" || event.type === "reasoning.delta",
+              (event) =>
+                event.type === "message.delta" ||
+                event.type === "message.preview" ||
+                event.type === "reasoning.delta",
             ),
           );
           const next = sessionState.update(
@@ -3145,6 +3205,18 @@ function Workspace({
       sakhaViewId,
       sakhaCovers,
     ],
+  );
+  // Fork (L-584): messages that never reached their provider.
+  const unsentToasts = useMemo(
+    () =>
+      unsentNotices(
+        sakhaViewId
+          ? promptableSessions.filter((session) => session.id !== sakhaViewId)
+          : promptableSessions,
+        sakhaCovers ? "" : activeTabId,
+        tabs,
+      ),
+    [promptableSessions, activeTabId, tabs, sakhaViewId, sakhaCovers],
   );
   const [reminderNoticesHeight, setReminderNoticesHeight] = useState(0);
   const [harnessUpdateHeight, setHarnessUpdateHeight] = useState(0);
@@ -8123,30 +8195,37 @@ function Workspace({
     [enqueueHarnessEvent, flushHarnessEvents],
   );
 
-  /** Fork (L-478): switches Visual answers on or off for a chat; later messages see the new state. */
-  const onToggleVisual = useCallback((sessionId: string, enabled: boolean): void => {
+  /**
+   * Fork (L-478, L-575): sets a chat's Visual answers mode; later messages see
+   * it. Before the first message it is only a choice, so the chat stays blank.
+   */
+  const onVisualMode = useCallback((sessionId: string, mode: VisualMode): void => {
     const current = sessionsRef.current.find((session) => session.id === sessionId);
     if (
       !current ||
       current.busy ||
       current.externalTurnId ||
-      visualEnabledInThread(current.blocks) === enabled
+      visualModeInThread(current, isSakhaSession(sessionId) ? "off" : loadVisualDefault()) === mode
     )
       return;
-    // Switching on makes the next turn carry the instructions.
-    if (enabled) forgetVisualContext(sessionId);
-    const block: Block = {
-      id: crypto.randomUUID(),
-      role: "system",
-      text: enabled
-        ? "Visual answers on. Replies can add cards, tables and charts."
-        : "Visual answers off.",
-      visualAccess: enabled,
-    };
+    const block: Block | null = visualThreadStarted(current)
+      ? {
+          id: crypto.randomUUID(),
+          role: "system",
+          text: {
+            auto: "Visual answers automatic. The agent adds one when it reads quicker.",
+            on: "Visual answers on. Replies can add cards, tables and charts.",
+            off: "Visual answers off.",
+          }[mode],
+          visuals: mode,
+        }
+      : null;
     const update = (sessions: Session[]): Session[] =>
       sessions.map((session) =>
         session.id === sessionId
-          ? { ...session, blocks: [...session.blocks, block] }
+          ? block
+            ? { ...session, blocks: [...session.blocks, block] }
+            : { ...session, visualChoice: mode }
           : session,
       );
     // A send arriving before React's next render must already see the switch.
@@ -9570,7 +9649,12 @@ function Workspace({
       const resolved = resolveModel(harness, model);
       saveRecentModelChoice(resolved.harness, resolved.id);
       if (current.modelSettings) {
-        saveLastModelSettings(current.modelSettings, "fill");
+        saveLastModelSettings(
+          isSakhaSession(sessionId)
+            ? withoutClaudeExecution(current.modelSettings)
+            : current.modelSettings,
+          "fill",
+        );
       }
       const preferredSettings = preferredModelSettings(
         resolved,
@@ -9635,7 +9719,12 @@ function Workspace({
 
   const onModelSettingsChange = useCallback(
     (sessionId: string, modelSettings: Record<string, string>) => {
-      saveLastModelSettings(modelSettings);
+      // Fork (L-569): a Sakha's mode is its own; new chats keep theirs.
+      saveLastModelSettings(
+        isSakhaSession(sessionId)
+          ? withoutClaudeExecution(modelSettings)
+          : modelSettings,
+      );
       setSessions((prev) =>
         prev.map((s) => (s.id === sessionId ? { ...s, modelSettings } : s)),
       );
@@ -9876,7 +9965,9 @@ function Workspace({
             ),
           onAsyncFailure: (message) => {
             const existingTurnInput =
-              !!options?.draftBlockId || !!options?.queuedMessageId;
+              !!options?.draftBlockId ||
+              !!options?.resendBlockId ||
+              !!options?.queuedMessageId;
             const savedAsDraft = existingTurnInput
               ? false
               : onSaveDraft(sessionId, text, attachments);
@@ -9917,9 +10008,34 @@ function Workspace({
             ),
           }
         : storedCurrent;
-      let current = options?.buildTarget
-        ? withPlanBuildTarget(draftCleared, options.buildTarget)
+      // Fork (L-584): Resend replaces the failed turn, and only while it is
+      // still the latest one and nothing is running.
+      const resendBlockId = options?.resendBlockId;
+      if (resendBlockId) {
+        if (
+          draftCleared.busy ||
+          !resendPlan(draftCleared) ||
+          lastUserTurnBlock(draftCleared.blocks)?.id !== resendBlockId
+        )
+          return false;
+        if (isInteractiveClaudeWorkingElsewhere(draftCleared)) {
+          enqueueHarnessEvent(sessionId, {
+            type: "status",
+            text: "Claude is still working in its terminal. Resend when it finishes.",
+          });
+          flushHarnessEvents();
+          return false;
+        }
+      }
+      const cleared = resendBlockId
+        ? {
+            ...draftCleared,
+            blocks: withoutFailedTurn(draftCleared.blocks, resendBlockId),
+          }
         : draftCleared;
+      let current = options?.buildTarget
+        ? withPlanBuildTarget(cleared, options.buildTarget)
+        : cleared;
       if (current.sidechat && options?.sidechatContextPrepared) {
         current = {
           ...current,
@@ -10063,11 +10179,23 @@ function Workspace({
         !activityAsk &&
         whiteboardSheet === null &&
         tasksEnabledInThread(current.blocks);
-      // Fork (L-478): Visual answers only adds instructions; no app access.
-      const visualMode =
-        !activityAsk &&
-        whiteboardSheet === null &&
-        visualEnabledInThread(current.blocks);
+      // Fork (L-478, L-575): Visual answers only adds instructions; no app access.
+      // The default for new chats covers chats a person starts, not agents' own.
+      const visualMode: VisualMode =
+        activityAsk || whiteboardSheet !== null
+          ? "off"
+          : visualModeInThread(
+              current,
+              sakha ||
+                current.inboxAsk ||
+                current.sidechat ||
+                current.ephemeral ||
+                current.orchestrationLeadId ||
+                options?.managed
+                ? "off"
+                : loadVisualDefault(),
+            );
+      const visualStart = visualMode !== "off" && !visualThreadStarted(current);
       const sakhaFirstTurn =
         sakha &&
         !current.blocks.some((block) => block.role === "user" && !block.draft);
@@ -10075,7 +10203,9 @@ function Workspace({
         ? operatorCommand.text.trim() ||
           (operatorCommand.whiteboard
             ? "Ask me what I would like drawn on the Whiteboard."
-            : "Explain what you can do in Hari with the app CLI.")
+            : operatorCommand.resources
+              ? "Ask me what I am looking for in my Resources library."
+              : "Explain what you can do in Hari with the app CLI.")
         : sendText;
       const rawCommand =
         !operatorCommand.matched &&
@@ -10489,7 +10619,8 @@ function Workspace({
             tasks: [],
           }
         : undefined;
-      const isFirstTurn = current.blocks.length === 0;
+      // A resent first message keeps the title it already gave the chat.
+      const isFirstTurn = current.blocks.length === 0 && !resendBlockId;
       const placeholderTitle =
         canReplaceSessionTitle(
           current.title,
@@ -10522,6 +10653,8 @@ function Workspace({
         ...(rawCommand ? undefined : userTurnCards(noteCard, card)),
         ...(ciContext ? { ciContext } : {}),
         ...(operatorCommand.matched ? { hari: true } : {}),
+        // Fork (L-575): the chat keeps the mode it started with.
+        ...(visualStart ? { visuals: visualMode } : {}),
         ...(intent === "plan" || intent === "orchestrate" ? { intent } : {}),
         ...(options?.appRequestId
           ? { appRequestId: options.appRequestId }
@@ -10554,7 +10687,12 @@ function Workspace({
                     (block) => block.id !== draftBlock.id,
                   ),
                 }
-              : s;
+              : resendBlockId
+                ? { ...s, blocks: withoutFailedTurn(s.blocks, resendBlockId) }
+                : s;
+            // A resend sends its own cards, never the composer's current ones.
+            const keepCards =
+              rawCommand || !!options?.ciRepair || !!resendBlockId;
             const selected = options?.buildTarget
               ? withPlanBuildTarget(draftRemoved, options.buildTarget)
               : draftRemoved;
@@ -10567,12 +10705,9 @@ function Workspace({
               worktreePreparing: createDraftWorktree
                 ? true
                 : selected.worktreePreparing,
-              inboxCard:
-                rawCommand || options?.ciRepair ? s.inboxCard : undefined,
-              noteCard:
-                rawCommand || options?.ciRepair ? s.noteCard : undefined,
-              handoffCard:
-                rawCommand || options?.ciRepair ? s.handoffCard : undefined,
+              inboxCard: keepCards ? s.inboxCard : undefined,
+              noteCard: keepCards ? s.noteCard : undefined,
+              handoffCard: keepCards ? s.handoffCard : undefined,
             };
             if (editedResend) {
               next = editedResend.replace(next);
@@ -10685,7 +10820,7 @@ function Workspace({
           return;
         }
         const titleMessage =
-          harnessText || attachments.map((file) => file.name).join(", ");
+          withoutSharedNotes(harnessText) || attachments.map((file) => file.name).join(", ");
         void generateHelperTitle({
           chatHarness: current.harness,
           sessionId,
@@ -10806,7 +10941,7 @@ function Workspace({
           notifyReviewChanged(sessionId);
 
           const branchMessage =
-            harnessText || attachments.map((file) => file.name).join(", ");
+            withoutSharedNotes(harnessText) || attachments.map((file) => file.name).join(", ");
           const branchName = current.harness === "claude" && current.modelSettings?.claudeExecution === "interactive"
             ? Promise.resolve(null)
             : generateHarnessBranchName(
@@ -10917,6 +11052,8 @@ function Workspace({
               proposalText = (proposalText + event.text).slice(-200_000);
               return null;
             }
+            // The raw proposal is parsed, not shown (L-554).
+            if (event.type === "message.preview") return null;
             if (event.type === "message.completed") {
               proposalText += "\n";
               return null;
@@ -11011,21 +11148,25 @@ function Workspace({
           return;
         }
         let buildSucceeded = false;
+        let visualTurn: { sent: string | null; told: boolean } | null = null;
         let preserveProviderForAttention = false;
         try {
           const prepared = await prepareAttachments(attachments);
           const prompt =
             intent === "build" && approvedPlan
               ? buildPlanPrompt(approvedPlan.text)
-              : await preparePrompt(
-                  harnessText,
-                  {
-                    harness: current.harness,
-                    sessionId,
-                    cwd: sessionWorkCwd(current),
-                  },
-                  { claudeLoadsSkills: isInteractiveClaudeSession(current) },
-                );
+              : current.researchOnly
+                ? // Fork (L-583): a stranger's text must not pull in files, notes or skills.
+                  harnessText
+                : await preparePrompt(
+                    harnessText,
+                    {
+                      harness: current.harness,
+                      sessionId,
+                      cwd: sessionWorkCwd(current),
+                    },
+                    { claudeLoadsSkills: isInteractiveClaudeSession(current) },
+                  );
           const turnPrompt = proposalDraft
             ? options?.orchestrationRetry?.response
               ? orchestrationRepairPrompt({
@@ -11069,6 +11210,12 @@ function Workspace({
                     event.type.startsWith("externalTurn.")
                   ) {
                     routeRemoteControlEvent(sessionId, event);
+                    return;
+                  }
+                  // Fork (L-489): which tasks run in the background belongs to the chat,
+                  // not to one turn. A newer (even failed) send must not drop it.
+                  if (outlivesTurn(event)) {
+                    enqueueHarnessEvent(sessionId, event);
                     return;
                   }
                   if (turnGen.current.get(sessionId) !== gen) return;
@@ -11125,6 +11272,7 @@ function Workspace({
                 modelSettings: current.modelSettings,
                 providerAccountId,
                 runtimeMode: current.runtimeMode,
+                researchOnly: current.researchOnly,
                 ephemeral: current.ephemeral === true,
                 codexStore: sakha ? "sakha" : undefined,
                 intent: intent === "orchestrate" ? "plan" : intent,
@@ -11145,6 +11293,12 @@ function Workspace({
                     event.type.startsWith("externalTurn.")
                   ) {
                     routeRemoteControlEvent(sessionId, event);
+                    return;
+                  }
+                  // Fork (L-489): which tasks run in the background belongs to the chat,
+                  // not to one turn. A newer (even failed) send must not drop it.
+                  if (outlivesTurn(event)) {
+                    enqueueHarnessEvent(sessionId, event);
                     return;
                   }
                   if (
@@ -11290,10 +11444,12 @@ function Workspace({
           } else if (operatorCommand.matched || handAgent) {
             const cli = `${shellPath(await invoke<string>("app_cli_path"))} app`;
             appContext.push(
-              `<hari_app>\n${handAgent ? "App access is always enabled in this thread, limited to your assigned projects." : "The user's Operator command enables app access in this thread, including later turns without the command."} You can start session tabs or split session panes right or down, list and create project worktrees, choose a new session's checkout, read, continue, stop, archive or delete other in-scope project sessions, save unsent drafts, organize session folders, read or write saved notes and Tasks, and draw diagrams on the Whiteboard (whiteboard.draw) through the local CLI. Use the supported CLI/API to create, submit and track sessions. Never insert or edit Hari internal SQLite database rows: that bypasses live agents, request receipts and the Session Manager run ledger, and stored assistant text is not proof a worker ran. Session Manager supports prepared Todos with session_manager.list/read/write/delete/start, plus run-scoped remove/clear of done and stopped cards (both shown in the Done column). Saving a Todo does not launch an agent; start it explicitly. Todos preserve project, provider/model/settings/effort, permissions, prompt, files/images, and workspace/base. Operator can manage Todos across local projects via projectCwd; Sakhas and habit runs must stay within their assigned projects. Task Manager uses the existing tasks.* actions. Tasks support status, tags, Personal/project association, source links, completion and deletion; tasks.list filters by status/statuses, tags (all or any), projectCwd and query with pagination. Only stop, archive, or delete eligible project sessions returned by sessions.list; never target this caller session, a Sakha, a habit run, or an orchestrator session. Run \`${cli} --help\` for exact commands and JSON fields, then use it as needed for the user's request. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. Sessions you start appear in the sidebar under this session without opening; set placement right/down or reveal:true only when the user asks to see them. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</hari_app>`,
+              `<hari_app>\n${handAgent ? "App access is always enabled in this thread, limited to your assigned projects." : "The user's Operator command enables app access in this thread, including later turns without the command."} You can start session tabs or split session panes right or down, list and create project worktrees, choose a new session's checkout, read, continue, stop, archive or delete other in-scope project sessions, save unsent drafts, organize session folders, read or write saved notes and Tasks, search, read and save items in the user's Resources library (resources.*), and draw diagrams on the Whiteboard (whiteboard.draw) through the local CLI. Use the supported CLI/API to create, submit and track sessions. Never insert or edit Hari internal SQLite database rows: that bypasses live agents, request receipts and the Session Manager run ledger, and stored assistant text is not proof a worker ran. Session Manager supports prepared Todos with session_manager.list/read/write/delete/start, plus run-scoped remove/clear of done and stopped cards (both shown in the Done column). Saving a Todo does not launch an agent; start it explicitly. Todos preserve project, provider/model/settings/effort, permissions, prompt, files/images, and workspace/base. Operator can manage Todos across local projects via projectCwd; Sakhas and habit runs must stay within their assigned projects. Task Manager uses the existing tasks.* actions. Tasks support status, tags, Personal/project association, source links, completion and deletion; tasks.list filters by status/statuses, tags (all or any), projectCwd and query with pagination. Only stop, archive, or delete eligible project sessions returned by sessions.list; never target this caller session, a Sakha, a habit run, or an orchestrator session. Run \`${cli} --help\` for exact commands and JSON fields, then use it as needed for the user's request. When reading another session, start with its latest two or three user/assistant exchanges. Request older exchanges with nextBefore or a larger excerpt only if needed. The CLI uses a session credential already in your environment; never print it. New sessions inherit this session's permission mode unless runtimeMode is set explicitly. For a new session with a draft, call sessions.start with its prompt and draft:true; do not submit a seed prompt. Sessions you start appear in the sidebar under this session without opening; set placement right/down or reveal:true only when the user asks to see them. The returned ID can be used as besideSessionId to split its pane again or moved into a folder immediately. A normal sessions.start submits its prompt but returns after acceptance, so do not wait for that agent to finish before organizing it.\n</hari_app>`,
             );
             // Fork (L-394): the composer's Whiteboard item asks for a drawing.
             if (operatorCommand.whiteboard) appContext.push(whiteboardToolContext(cli));
+            // Fork (L-535): /resources adds the library instructions.
+            if (operatorCommand.resources) appContext.push(resourcesToolContext(cli));
           }
           // Fork (L-437): the task-list instructions go out once, then again after
           // a compaction or a new native session.
@@ -11309,14 +11465,12 @@ function Workspace({
             appContext.push(tasksModeContext(cli));
           }
           // Fork (L-478): the Visual answers instructions go out the same way.
-          const handVisual =
-            visualMode &&
-            !rawCommand &&
-            visualContextDue(
-              visualContextReceipt(sessionId),
-              current.providerSessionId,
-            );
-          if (handVisual) appContext.push(visualModeContext());
+          const visualReceipt = visualContextReceipt(sessionId);
+          const handVisual = rawCommand
+            ? null
+            : visualContextDue(visualMode, visualReceipt, current.providerSessionId);
+          if (handVisual) appContext.push(handVisual);
+          visualTurn = { sent: handVisual, told: !!visualReceipt };
           // A Sakha reads who it is ahead of the message, so it never takes it
           // for something the user pasted. A command must stay first.
           if (sakha && !rawCommand) sendText = sakhaTurn(sendText, appContext);
@@ -11374,6 +11528,7 @@ function Workspace({
               sessionId,
               sessionsRef.current.find((session) => session.id === sessionId)
                 ?.providerSessionId ?? current.providerSessionId,
+              visualMode,
             );
           }
           acceptEditedResend();
@@ -11430,6 +11585,50 @@ function Workspace({
             });
           }
           providerFailureSeen = true;
+          // Fork (L-584): it never left the app, so say so on the message
+          // itself and offer Resend. An edited resend restores its old turn,
+          // and a Sakha's queue marks its own message and offers Retry.
+          if (
+            error instanceof PromptNotSentError &&
+            !editedResend &&
+            !queuedSakhaMessage
+          ) {
+            flushHarnessEvents();
+            const plain =
+              intent !== "build" &&
+              !ciContext &&
+              !options?.managed &&
+              !options?.sakhaSessionCompletion &&
+              !options?.orchestrationRetry;
+            const notSent: NotSent = {
+              reason: message,
+              ...(plain
+                ? {
+                    resend: {
+                      text,
+                      ...(intent === "default" ? {} : { intent }),
+                      ...(noteCard ? { noteCard } : {}),
+                      ...(handoffCard
+                        ? {
+                            handoffCard: {
+                              ...handoffCard,
+                              brief: wrap?.text ?? handoffCard.brief,
+                              status: "ready" as const,
+                            },
+                          }
+                        : {}),
+                      ...(options?.secondOpinion
+                        ? { secondOpinion: options.secondOpinion }
+                        : {}),
+                    },
+                  }
+                : {}),
+            };
+            sessionsRef.current = sessionsRef.current.map((session) =>
+              session.id === sessionId ? markNotSent(session, notSent) : session,
+            );
+            setSessions(sessionsRef.current);
+          }
         } finally {
           // A failed provider can leave its process writing after the event
           // stream ends. Keep a live setup/menu owner available for recovery.
@@ -11505,6 +11704,14 @@ function Workspace({
             ...(providerFailureSeen ? { error: controlOutcome.error } : {}),
           };
           if (providerFailureSeen) finishGoOnRef.current(sessionId, "error");
+          // Fork (L-576): what visuals added to this turn, for the cost figures.
+          if (visualTurn && visualMode !== "off" && !providerFailureSeen) {
+            const settled = sessionsRef.current.find((session) => session.id === sessionId);
+            const cost = settled
+              ? visualTurnCost({ ...settled, ...visualTurn })
+              : null;
+            if (cost) recordVisualCost(cost);
+          }
           await flushSessionCheckpoint(sessionId);
           // A worktree removed outside the app fails every turn. Detach the
           // session as an in-app removal would, so it can pick a new checkout.
@@ -11536,7 +11743,15 @@ function Workspace({
             const visible = sessionId === activeSessionIdRef.current;
             // A habit's hidden run speaks through its Sakha's chat instead.
             if (finished && !isHabitRun(sessionId))
-              void announceSessionFinished(finished, visible);
+              void (providerFailureSeen
+                ? announceSessionFailed(finished, visible)
+                : announceSessionFinished(finished, visible));
+            // Fork (L-588, L-589): things to test, and pull requests or releases to follow.
+            if (finished && !providerFailureSeen && !isHabitRun(sessionId)) {
+              if (!sakhaForSession(sessionId))
+                void saveChecksFromReply(finished).catch(() => undefined);
+              followFromReply(finished);
+            }
           }, 0);
           notifyReviewChanged(sessionId);
           notifyGitChanged();
@@ -11628,6 +11843,31 @@ function Workspace({
       return true;
     },
     [submitSession],
+  );
+  // Fork (L-584): the Resend button under a message and in its alert.
+  const onResendTurn = useCallback(
+    (sessionId: string): void => {
+      const session = sessionsRef.current.find((s) => s.id === sessionId);
+      const block = session && lastUserTurnBlock(session.blocks);
+      const plan = session ? resendPlan(session) : null;
+      if (!block || !plan) return;
+      onSubmit(sessionId, plan.text, plan.attachments, {
+        resendBlockId: block.id,
+        intent: plan.intent,
+        noteCard: plan.noteCard,
+        handoffCard: plan.handoffCard,
+        secondOpinion: plan.secondOpinion,
+      });
+    },
+    [onSubmit],
+  );
+  const onDismissUnsent = useCallback(
+    (sessionId: string, blockId: string): void => {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? dismissUnsent(s, blockId) : s)),
+      );
+    },
+    [],
   );
 
   // onApproval is created once; it reaches the current helper through this.
@@ -11757,6 +11997,40 @@ function Workspace({
       for (const relay of dropRelays(runId))
         decideSakhaBlock(relay.sakhaId, relay.blockId, "cancelled");
     },
+  });
+
+  // Fork (L-534): AI analysis of Resources items, one hidden session at a time.
+  useResourceAnalysis({
+    sessions: () => sessionsRef.current,
+    add: (session) => {
+      sessionsRef.current = [...sessionsRef.current, session];
+      setSessions(sessionsRef.current);
+    },
+    run: async (id, prompt, pictures) => {
+      const attachments = await attachmentsFromPaths(pictures);
+      return new Promise((resolve) => {
+        void submitWithSettlement({
+          submit: (onSettled) => submitSession(id, prompt, attachments, { onSettled }),
+          onSettled: resolve,
+          rejectionMessage: "The analysis run could not start.",
+        });
+      });
+    },
+    remove: async (id) => {
+      const open = await stopSessionForRemoval(id);
+      if (open)
+        await Promise.all(
+          sessionChildHarnesses(open).map((harness) =>
+            forgetHarnessSession(harness, id),
+          ),
+        );
+      await deleteSession(id, []);
+      sessionsRef.current = sessionsRef.current.filter(
+        (session) => session.id !== id,
+      );
+      setSessions(sessionsRef.current);
+    },
+    automatic: zenWindowLabel() === "main",
   });
 
   const automationSessionReservations = useRef(new Set<string>());
@@ -12416,6 +12690,10 @@ function Workspace({
       const sessionId = sakhaSession?.id ?? conversationId;
       const session = sakhaSession ?? await ensureOpenSessionRef.current(sessionId);
       if (!session) throw new Error("Session is no longer available");
+      // Fork (L-494): a scheduled prompt doesn't steer or queue behind a turn
+      // that is running when its time comes; it fails with the reason instead.
+      if (params.whenIdle === true && sessionsRef.current.find((current) => current.id === session.id)?.busy)
+        throw new Error("The session was busy at the set time");
       if (method === "session.resumeUsage" || method === "session.resumeUsageAtReset") {
         await recoverMobileUsage({
           session: sessionsRef.current.find((current) => current.id === session.id),
@@ -12442,6 +12720,13 @@ function Workspace({
       if (method === "session.terminalReturn") {
         await returnInteractiveClaudeToChat(session.id);
         return { sessionId: session.id };
+      }
+      if (method === "session.stopBackground") {
+        // Fork (Hari, L-490): the × on the phone's background row ends the
+        // process here; the phone asks Claude when it can't be matched.
+        const task = String(params.task ?? "");
+        if (!task) throw new Error("Missing background task");
+        return { sessionId: session.id, stopped: await stopInteractiveBackgroundTask(session.id, task) };
       }
       if (method === "session.cancel") {
         await onStop(session.id);
@@ -12535,6 +12820,9 @@ function Workspace({
       return { sessionId: session.id, ...(queued ? { queued: commandId } : {}) };
     },
   });
+
+  // Fork (L-589): followed pull requests and builds, looked up while Hari is open.
+  useFollowing();
 
   // Fork (L-274): Aside's "Ask Aside" panel runs its chats as sessions in the CLI project.
   useAsideLink({
@@ -12814,7 +13102,10 @@ function Workspace({
                       sakhaSessionCompletion: head.sakhaSessionCompletion,
                       appRequestId: head.id,
                     }
-                  : {}),
+                  : // Fork (L-495): an Aside turn keeps its ID, so its reply finds it.
+                    head.id.startsWith("aside:")
+                    ? { appRequestId: head.id, followsUp: true }
+                    : {}),
               },
             );
             // A preflight rejection must not repeatedly retry or hide the message.
@@ -12922,7 +13213,13 @@ function Workspace({
   );
 
   const onEditQueuedMessage = useCallback(
-    (sessionId: string, messageId: string, text: string) => {
+    (
+      sessionId: string,
+      messageId: string,
+      text: string,
+      // Absent from the phone, which edits text only (L-540).
+      attachments?: Attachment[],
+    ) => {
       setSessions((prev) =>
         prev.map((session) => {
           if (session.id !== sessionId) return session;
@@ -12931,7 +13228,12 @@ function Workspace({
             ...session,
             queuedMessages: session.queuedMessages?.map((message) =>
               message.id === messageId
-                ? { ...message, text, error: undefined }
+                ? {
+                    ...message,
+                    text,
+                    ...(attachments ? { attachments } : {}),
+                    error: undefined,
+                  }
                 : message,
             ),
             editingQueuedMessageId: undefined,
@@ -14268,6 +14570,12 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
                   routeRemoteControlEvent(sessionId, event);
                   return;
                 }
+                // Fork (L-489): which tasks run in the background belongs to the chat,
+                // not to one turn. A newer (even failed) send must not drop it.
+                if (outlivesTurn(event)) {
+                  enqueueHarnessEvent(sessionId, event);
+                  return;
+                }
                 if (turnGen.current.get(sessionId) !== gen) return;
                 enqueueHarnessEvent(sessionId, event);
               },
@@ -14502,12 +14810,11 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
       const source = sessionsRef.current.find((session) => session.id === sourceId);
       if (!source || source.worktreeRemoved) return;
       const { harness, model } = choice.target;
-      // Operator can't run in Interactive Claude (L-193).
-      const modelSettings =
-        harness === "claude" && operatorEnabledInThread(source.blocks)
-          ? { ...choice.target.modelSettings, claudeExecution: "structured" }
-          : choice.target.modelSettings;
-      const settings = mergeModelSettings(resolveModel(harness, model), modelSettings);
+      // Operator works in Interactive Claude too (L-467), so the choice stands (L-543).
+      const settings = mergeModelSettings(
+        resolveModel(harness, model),
+        choice.target.modelSettings,
+      );
       // The chosen account, if it still exists (L-193); otherwise the default.
       const accountId =
         choice.accountId &&
@@ -15287,14 +15594,16 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
                 const created =
                   sessionsRef.current.find((session) => session.id === id) ??
                   existing;
+                const task = withoutSharedNotes(launch.prompt);
                 rememberSession({
                   sessionId: id,
                   cwd: created?.cwd ?? launch.cwd,
-                  title: created?.title ?? launch.prompt.trim().slice(0, 300),
+                  title: created?.title ?? task.trim().slice(0, 300),
                   harness: created?.harness ?? launch.harness,
                   model:
                     created?.model ??
                     resolveModel(launch.harness, launch.model).id,
+                  ...(launch.sharedNotes ? { notes: launch.sharedNotes } : {}),
                 });
               };
               const open = sessionsRef.current.find(
@@ -15332,7 +15641,7 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
                     id,
                     id,
                     launch.cwd,
-                    launch.prompt,
+                    withoutSharedNotes(launch.prompt),
                   )
                 : undefined;
               try {
@@ -15403,6 +15712,7 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
               read: readWhiteboard,
             },
             whiteboardSheetOf: (id) => whiteboardChatSheet(id),
+            resources: resourcesToolHost,
             clickup: {
               linkedProject: () => loadClickupConfig().projectPath,
               run: (action, input) =>
@@ -15931,7 +16241,8 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
             .filter(
               (view) =>
                 (view !== "notes" || notesEnabled) &&
-                (view !== "activity" || trackerEnabled),
+                (view !== "activity" || trackerEnabled) &&
+                (view !== "learn" || learnEnabled),
             )
             .map((view): TitleTab => ({
               id: appViewTabId(view),
@@ -16536,6 +16847,45 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
     });
   }, []);
 
+  // Fork (L-529): the Resources tab, a records view like Activity.
+  const onOpenResources = useCallback(() => {
+    workspaceNavigation.cancel();
+    startTransition(() => {
+      closeSakhaView();
+      rememberAppView("resources");
+      setFilePickerOpen(false);
+      setSettingsOpen(false);
+      setSearchViewOpen(false);
+      setInboxViewOpen(false);
+      setAutomationsViewOpen(false);
+      setWhiteboardViewOpen(false);
+      setClickupViewOpen(false);
+      setBrowserViewOpen(false);
+      setRecordKind("resources");
+      setRecordsViewOpen(true);
+    });
+  }, []);
+
+  // Fork (L-565): Learn, a records view like Resources; off until enabled in Settings.
+  const onOpenLearn = useCallback(() => {
+    if (!loadLearnEnabled()) return;
+    workspaceNavigation.cancel();
+    startTransition(() => {
+      closeSakhaView();
+      rememberAppView("learn");
+      setFilePickerOpen(false);
+      setSettingsOpen(false);
+      setSearchViewOpen(false);
+      setInboxViewOpen(false);
+      setAutomationsViewOpen(false);
+      setWhiteboardViewOpen(false);
+      setClickupViewOpen(false);
+      setBrowserViewOpen(false);
+      setRecordKind("learn");
+      setRecordsViewOpen(true);
+    });
+  }, []);
+
   const onLeaveNotes = useCallback(() => {
     setRecordsViewOpen(false);
   }, []);
@@ -16846,6 +17196,12 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
     return () =>
       window.removeEventListener(OPEN_CONNECTIONS_EVENT, openConnections);
   }, [openSettings]);
+  // Fork (L-578): a feature's own bar leads to the shared connection.
+  useEffect(() => {
+    const openCloud = () => openSettings("connections", "online-sync");
+    window.addEventListener(OPEN_CLOUD_SYNC_EVENT, openCloud);
+    return () => window.removeEventListener(OPEN_CLOUD_SYNC_EVENT, openCloud);
+  }, [openSettings]);
   const [remoteProjectDialogOpen, setRemoteProjectDialogOpen] = useState(false);
   useEffect(() => {
     const open = () => setRemoteProjectDialogOpen(true);
@@ -16884,6 +17240,8 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
       tasks: leavingFocus(onOpenTasks),
       kanban: leavingFocus(onOpenKanban),
       activity: leavingFocus(onOpenActivity),
+      resources: leavingFocus(onOpenResources),
+      learn: leavingFocus(onOpenLearn),
       automations: leavingFocus(onOpenAutomations),
       whiteboard: leavingFocus(onOpenWhiteboard),
       clickup: leavingFocus(onOpenClickup),
@@ -16900,6 +17258,8 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
     onOpenTasks,
     onOpenKanban,
     onOpenActivity,
+    onOpenResources,
+    onOpenLearn,
     onOpenAutomations,
     onOpenWhiteboard,
     onOpenShare,
@@ -16907,6 +17267,14 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
     onOpenSettings,
     onOpenNotificationSettings,
   ]);
+  // Fork (L-530, L-531): the clipboard shortcut and Resources git sync run
+  // while this window is open; "Show" on a saved toast opens the tab.
+  useResourcesBackground(zenWindowLabel() === "main");
+  useEffect(() => {
+    const onOpen = (): void => sidebarPages.resources();
+    window.addEventListener(OPEN_RESOURCES_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_RESOURCES_EVENT, onOpen);
+  }, [sidebarPages]);
 
 
   const onOpenInboxIntegrations = useCallback(
@@ -16922,7 +17290,8 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
     setRecordsViewOpen(
       returnView.notes &&
         (returnView.recordKind !== "notes" || loadNotesEnabled()) &&
-        (returnView.recordKind !== "activity" || loadTrackerEnabled()),
+        (returnView.recordKind !== "activity" || loadTrackerEnabled()) &&
+        (returnView.recordKind !== "learn" || loadLearnEnabled()),
     );
     setAutomationsViewOpen(returnView.automations);
     setWhiteboardViewOpen(returnView.whiteboard);
@@ -17160,6 +17529,8 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
           tasks: onOpenTasks,
           kanban: onOpenKanban,
           activity: onOpenActivity,
+          resources: onOpenResources,
+          learn: onOpenLearn,
           automations: onOpenAutomations,
           whiteboard: onOpenWhiteboard,
           clickup: onOpenClickup,
@@ -17227,7 +17598,9 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
         view === "notes" ||
         view === "tasks" ||
         view === "kanban" ||
-        view === "activity"
+        view === "activity" ||
+        view === "resources" ||
+        view === "learn"
       ) {
         setRecordsViewOpen((open) => recordKindRef.current === view ? false : open);
       }
@@ -18111,6 +18484,7 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
     onRuntimeModeChange,
     onSaveDraft,
     onRemoveDraft,
+    onResendTurn,
     onSubmit,
     onStop,
     onCompactContext,
@@ -18156,7 +18530,7 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
     onEditDraft: onEditOpenDraft,
     onOperatorDisable: onDisableOperator,
     onTasksToggle: onToggleTasks,
-    onVisualToggle: onToggleVisual,
+    onVisualMode,
     onSendAsTask,
     goOnRuns,
     goOnCaps,
@@ -18582,7 +18956,8 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
   const newTabViewList = newTabViews(
     (view) =>
       (view !== "notes" || notesEnabled) &&
-      (view !== "activity" || trackerEnabled),
+      (view !== "activity" || trackerEnabled) &&
+      (view !== "learn" || learnEnabled),
   );
   const onOpenViewFromTitleBar = (view: AppView) => sidebarPages[view]();
   const workspaceTitleBar = (
@@ -18813,6 +19188,8 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
       onOpenNotes={notesEnabled ? sidebarPages.notes : undefined}
       onOpenAutomations={sidebarPages.automations}
       onOpenWhiteboard={sidebarPages.whiteboard}
+      onOpenResources={sidebarPages.resources}
+      onOpenLearn={learnEnabled ? sidebarPages.learn : undefined}
       // Fork (L-387): ClickUp stays in the sidebar in every project; the page itself handles setup.
       onOpenClickup={sidebarPages.clickup}
       onOpenBrowser={sidebarPages.browser}
@@ -18824,6 +19201,8 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
       activityActive={activityViewOpen}
       automationsActive={automationsViewOpen}
       whiteboardActive={whiteboardViewOpen}
+      resourcesActive={resourcesViewOpen}
+      learnActive={learnViewOpen}
       clickupActive={clickupViewOpen}
       browserActive={browserViewOpen}
       notesEnabled={notesEnabled}
@@ -19308,6 +19687,7 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
                         onOpenNotes={notesEnabled ? onOpenNotes : undefined}
                         onOpenTasks={onOpenTasks}
                         onOpenWhiteboard={sidebarPages.whiteboard}
+                        onOpenResources={sidebarPages.resources}
                         onOpenBrowser={sidebarPages.browser}
                         onOpenKanban={onOpenKanban}
                         onZoomIn={() => {
@@ -19646,6 +20026,39 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
                         cwd={projectCwd}
                         scopeProject={appViewScope}
                         recents={recents}
+                        onClose={onLeaveNotes}
+                        onToggleSidebar={onToggleSidebar}
+                      />
+                    </AppViewSurface>
+                  ) : null}
+                  {resourcesViewOpen ||
+                  (insetLayout && openAppViews.includes("resources")) ? (
+                    <AppViewSurface active={resourcesViewOpen}>
+                      <ResourcesView
+                        tabbed={insetLayout}
+                        active={resourcesViewOpen && !zenMode}
+                        besideRail={
+                          insetLayout || projectRailOpen || compactProjectRail
+                        }
+                        compactRail={!insetLayout && compactRailActive}
+                        onClose={onLeaveNotes}
+                        onToggleSidebar={onToggleSidebar}
+                        onOpenSettings={() => openSettings("resources")}
+                      />
+                    </AppViewSurface>
+                  ) : null}
+                  {learnViewOpen ||
+                  (insetLayout &&
+                    learnEnabled &&
+                    openAppViews.includes("learn")) ? (
+                    <AppViewSurface active={learnViewOpen}>
+                      <LearnView
+                        tabbed={insetLayout}
+                        active={learnViewOpen && !zenMode}
+                        besideRail={
+                          insetLayout || projectRailOpen || compactProjectRail
+                        }
+                        compactRail={!insetLayout && compactRailActive}
                         onClose={onLeaveNotes}
                         onToggleSidebar={onToggleSidebar}
                       />
@@ -19996,24 +20409,29 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
           )}
           <HarnessUpdateNotice
             topOffset={
-              12 + (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0)
+              TOAST_TOP + (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0)
             }
             onHeightChange={setHarnessUpdateHeight}
           />
           <NewLayoutNotice
             topOffset={
-              12 +
+              TOAST_TOP +
               (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
               (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0)
             }
             onHeightChange={setNewLayoutNoticeHeight}
           />
           <WebviewRecoveryNotice />
+          {/* Fork (L-530): "Saved to Resources", with Add note and Show. */}
+          <ResourceSavedToast />
 
           <ApprovalToasts
             notices={hiddenApprovalToasts}
+            unsent={unsentToasts}
+            onResend={onResendTurn}
+            onDismissUnsent={onDismissUnsent}
             topOffset={
-              12 +
+              TOAST_TOP +
               (reminderNoticesHeight ? reminderNoticesHeight + 8 : 0) +
               (harnessUpdateHeight ? harnessUpdateHeight + 8 : 0) +
               (newLayoutNoticeHeight ? newLayoutNoticeHeight + 8 : 0)
@@ -20283,30 +20701,6 @@ function dropOpenFiles(
     });
   }
   return { ...tab, layout, focusedId, editorPanes };
-}
-
-function trackSessionEdits(
-  sessionId: string,
-  cwd: string,
-  event: HarnessEvent,
-) {
-  if (event.type !== "tool.started" && event.type !== "tool.updated") return;
-  const completed =
-    event.type === "tool.updated" &&
-    (event.status === "completed" || event.status === "success");
-  if (!isEditTool(event.kind, event.title, event.preview)) return;
-  const paths = [
-    ...(event.paths ?? []),
-    ...(event.preview?.path ? [event.preview.path] : []),
-  ].filter((path, index, all) => all.indexOf(path) === index);
-  if (paths.length === 0 || cwd === "~") return;
-  if (!completed) {
-    void prepareSessionCheckpoint(sessionId, cwd, paths).catch(() => undefined);
-    return;
-  }
-  void captureSessionCheckpoint(sessionId, cwd, paths)
-    .catch(() => undefined)
-    .then(() => notifyReviewChanged(sessionId));
 }
 
 function nudgeWorkspace(cwd?: string) {

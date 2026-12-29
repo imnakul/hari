@@ -18,6 +18,9 @@ import {
   X,
 } from "../../../shared/ui/icons";
 import { BrowserPanelButton } from "../../browser/ui/BrowserPanelButton";
+import { takeCheckReply, useCheckReplyWaiting } from "../../checks/model/checkReply";
+import { ChatPanelButton } from "../../checks/ui/ChatPanelButton";
+import { openPanelItem } from "../model/sessionPanelPlace";
 import { useSessionSnapshot } from "../model/sessionStateStore";
 import {
   memo,
@@ -32,7 +35,9 @@ import {
   type ReactNode,
 } from "react";
 import { Composer } from "./Composer";
+import { SakhaModelPicker } from "./SakhaModelPicker";
 import { isInteractiveClaudeSession } from "../model/steerSupport";
+import { stopInteractiveBackgroundTask } from "../../../integrations/harness/providers/claude/claudeInteractive";
 import type { Worktree } from "../../source-control/model/worktrees";
 import {
   orchestrationCheckoutCwd,
@@ -97,6 +102,8 @@ import {
   useCloudLaunch,
   type CloudLaunchOutcome,
 } from "../../provider-sessions/ui/useCloudLaunch";
+import { useVisualDefault, type VisualMode } from "../../visual/model/visualAnswers";
+import { visualModeInThread, visualThreadStarted } from "../model/operatorCommand";
 import { useNativeHistory } from "../../provider-sessions/ui/useNativeHistory";
 import { isHistoryBlock } from "../../provider-sessions/model/history";
 import { canHarnessRemoteControl } from "../../../integrations/harness/core/registry";
@@ -111,7 +118,6 @@ import { SakhaComposer } from "../../sakhas/ui/SakhaComposer";
 import type { LaunchedSessionView } from "../../sakhas/model/sakhaSpawnedSessions";
 import {
   ModelControlPills,
-  ModelPicker,
   type ModelSwitchChoice,
 } from "./ModelPicker";
 import { ContextMeter } from "./ContextMeter";
@@ -158,8 +164,10 @@ import {
   resolveTabGroupColor,
 } from "../../workspace/model/tabGroups";
 import { useLookExperiment } from "../../settings/model/lookExperimentFlags";
+import { useCentreShift } from "./useCentreShift";
 import { useTurnMood } from "./useTurnMood";
 import { canEditLastTurn, lastTurnRecall } from "../model/editLastTurn";
+import { resendPlan } from "../model/unsentMessage";
 import {
   loadProjectChatBackgroundSettings,
   projectChatBackgroundImageRevision,
@@ -285,6 +293,8 @@ export type SessionPaneProps = {
     attachments: Attachment[],
   ) => boolean | void;
   onRemoveDraft: (sessionId: string, draftBlockId: string) => boolean | void;
+  /** Fork (L-584): sends the latest message again after it failed. */
+  onResendTurn?: (sessionId: string) => void;
   /** Edit an unsent draft session in the Edit Draft composer. */
   onEditDraft?: (sessionId: string) => void;
   onStop: (sessionId: string) => void;
@@ -298,6 +308,7 @@ export type SessionPaneProps = {
     sessionId: string,
     messageId: string,
     text: string,
+    attachments?: Attachment[],
   ) => void;
   onQueuedMessageEditingChange: (sessionId: string, messageId?: string) => void;
   onSteerQueuedMessage: (sessionId: string, messageId: string) => void;
@@ -387,7 +398,7 @@ export type SessionPaneProps = {
   /** Fork (L-437): switches Tasks mode for a chat. */
   onTasksToggle?: (sessionId: string, enabled: boolean) => void;
   /** Fork (L-478): switches Visual answers for a chat. */
-  onVisualToggle?: (sessionId: string, enabled: boolean) => void;
+  onVisualMode?: (sessionId: string, mode: VisualMode) => void;
   /** Fork (L-439): saves a draft as a task of this chat; true when it was saved. */
   onSendAsTask?: (
     sessionId: string,
@@ -467,6 +478,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onRuntimeModeChange,
   onSaveDraft,
   onRemoveDraft,
+  onResendTurn,
   onEditDraft,
   onSubmit,
   onStop,
@@ -527,7 +539,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   onRemoteControlChange,
   onOperatorDisable,
   onTasksToggle,
-  onVisualToggle,
+  onVisualMode,
   onSendAsTask,
   goOnRuns,
   goOnCaps,
@@ -633,6 +645,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
   );
 
   const turnRecall = editLastTurnSupported ? lastTurnRecall(session) : null;
+  const canResend = useMemo(
+    () => !remote && resendPlan(session) !== null,
+    [remote, session],
+  );
   const draftBlock = sessionDraftBlock(session);
   useSyncExternalStore(
     subscribeProjectChatBackground,
@@ -652,6 +668,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   // Renames, instructions and mascot picks re-render the agent's look.
   useSyncExternalStore(subscribeSakhas, sakhasSnapshot);
   const sakha = sakhaForSession(session.id);
+  const visualDefault = useVisualDefault();
   const agent = sakha ? sakhaLook(sakha) : undefined;
   const paneRow = useRef<HTMLDivElement>(null);
   // Session overview (L-191, L-192): docked right; not for Sakhas, inbox asks or remote chats.
@@ -779,6 +796,11 @@ const LocalSessionPane = memo(function LocalSessionPane({
   // finish ripple; the working edge takes the project's colour.
   const workingEdgeOn = useLookExperiment("workingEdge");
   const finishMomentsOn = useLookExperiment("finishMoments");
+  // Fork (L-518): with one chat open, centre its column on the window.
+  const centreChatOn = useLookExperiment("centreChat");
+  const chatColumn = useRef<HTMLDivElement>(null);
+  const centreChat = centreChatOn && !inSplit;
+  const chatCentreShift = useCentreShift(chatColumn, centreChat);
   const turnMood = useTurnMood(!!session.busy, session.blocks, workingEdgeOn || finishMomentsOn);
   const projectAccent =
     workingEdgeOn
@@ -1025,6 +1047,13 @@ const LocalSessionPane = memo(function LocalSessionPane({
     window.addEventListener(ADD_TO_CHAT_EVENT, onAdd);
     return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd);
   }, [addSelectionToChat, addToChatTarget]);
+  // "Doesn't work" in the composer panel (L-588) writes the item into this chat's composer.
+  const checkReplyWaiting = useCheckReplyWaiting(session.id);
+  useEffect(() => {
+    if (!visible || !checkReplyWaiting) return;
+    const text = takeCheckReply(session.id);
+    if (text) addSelectionToChat(text, "plain");
+  }, [addSelectionToChat, checkReplyWaiting, session.id, visible]);
   const workCwd = sessionWorkCwd(session);
   const reviewHidden =
     remote ||
@@ -1166,8 +1195,13 @@ const LocalSessionPane = memo(function LocalSessionPane({
       onTasksToggle={
         onTasksToggle ? (enabled) => onTasksToggle(session.id, enabled) : undefined
       }
-      onVisualToggle={
-        onVisualToggle ? (enabled) => onVisualToggle(session.id, enabled) : undefined
+      visualMode={visualModeInThread(
+        session,
+        sakha || session.inboxAsk || session.sidechat ? "off" : visualDefault,
+      )}
+      visualChoosing={isEmpty && !sakha && !session.sidechat && !visualThreadStarted(session)}
+      onVisualMode={
+        onVisualMode ? (mode) => onVisualMode(session.id, mode) : undefined
       }
       onSendAsTask={
         onSendAsTask ? (input) => onSendAsTask(session.id, input) : undefined
@@ -1209,9 +1243,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
       onDeleteQueuedMessage={(messageId) =>
         onDeleteQueuedMessage(session.id, messageId)
       }
-      onEditQueuedMessage={(messageId, text) =>
-        onEditQueuedMessage(session.id, messageId, text)
+      onEditQueuedMessage={(messageId, text, attachments) =>
+        onEditQueuedMessage(session.id, messageId, text, attachments)
       }
+      onSaveSelectionNote={notesEnabled ? saveSelectionNote : undefined}
       onQueuedMessageEditingChange={(messageId) =>
         onQueuedMessageEditingChange(session.id, messageId)
       }
@@ -1275,6 +1310,17 @@ const LocalSessionPane = memo(function LocalSessionPane({
             />
           ) : null}
           <BrowserPanelButton />
+          <span aria-hidden className="mx-0.5 h-3.5 w-px bg-content/15" />
+          {visible ? (
+            <ChatPanelButton
+              key={session.id}
+              chat={{ id: session.id, cwd: session.cwd }}
+              onOpenTasks={(taskId) => {
+                if (taskId) openPanelItem(session.id, "tasks", taskId);
+                saveSessionPanelView({ open: true, tab: "tasks" });
+              }}
+            />
+          ) : null}
           <button
             type="button"
             onClick={toggleSessionPanel}
@@ -1374,7 +1420,15 @@ const LocalSessionPane = memo(function LocalSessionPane({
         ref={paneRow}
         className="relative flex min-h-0 min-w-0 flex-1"
       >
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          ref={chatColumn}
+          style={
+            centreChat
+              ? ({ "--chat-centre-shift": `${chatCentreShift}px` } as CSSProperties)
+              : undefined
+          }
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        >
           {visible && historyNotice ? (
             <SessionProviderStrip
               history={
@@ -1560,10 +1614,17 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onStopBackgroundTask={
                       isInteractiveClaudeSession(session) && !session.worktreeRemoved
                         ? (task) =>
-                            onSubmit(
-                              session.id,
-                              `Stop the background task "${task}" now. Don't start anything else.`,
-                              [],
+                            // Fork (L-490): end it here directly; ask Claude
+                            // only when its process can't be matched.
+                            void stopInteractiveBackgroundTask(session.id, task).then(
+                              (stopped) => {
+                                if (!stopped)
+                                  onSubmit(
+                                    session.id,
+                                    `Stop the background task "${task}" now. Don't start anything else.`,
+                                    [],
+                                  );
+                              },
                             )
                         : undefined
                     }
@@ -1679,6 +1740,11 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onNavigateReady={onNavigateReady}
                     onScrollerChange={setTranscriptScroller}
                     editingLastTurn={editingLastTurn}
+                    onResendTurn={
+                      canResend && onResendTurn
+                        ? () => onResendTurn(session.id)
+                        : undefined
+                    }
                     onEditLastTurn={
                       editLastTurnSupported && !sakhaTranscript.viewingOlderPage
                         ? () => {
@@ -1759,7 +1825,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
               ref={composerDockMotion.dockedRef}
               data-session-composer
               inert={btw.open}
-              className="mx-auto w-full max-w-4xl shrink-0"
+              className="chat-centre mx-auto w-full max-w-4xl shrink-0"
             >
               {agent ? (
                 <>
@@ -1846,7 +1912,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     }
                     controls={
                       <>
-                        <ModelPicker
+                        <SakhaModelPicker
+                          sessionId={session.id}
+                          busy={!!session.busy}
                           harness={session.harness}
                           model={session.model}
                           values={session.modelSettings}
@@ -1856,8 +1924,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
                           hotkeys={focused && !btw.open}
                           variant="text"
                           labelClassName="@max-sm:hidden"
-                          onChange={(harness, model) =>
-                            onModelChange(session.id, harness, model)
+                          onChange={(harness, model, choice) =>
+                            onModelChange(session.id, harness, model, choice)
                           }
                           onSettingsChange={(settings) =>
                             onModelSettingsChange(session.id, settings)

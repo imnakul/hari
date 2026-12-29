@@ -59,6 +59,7 @@ import {
   type ReviewIssue,
 } from "../../inbox/model/githubTasks";
 import { sanitizeProcessedUsage } from "../model/tokenAccounting";
+import { isVisualMode } from "../../visual/model/visualAnswers";
 
 export type SessionSummary = {
   sidebarHidden?: boolean;
@@ -1137,6 +1138,8 @@ function sanitizeBlock(
     next.tasksAccess = block.tasksAccess;
   if (block.role === "system" && typeof block.visualAccess === "boolean")
     next.visualAccess = block.visualAccess;
+  if ((block.role === "system" || block.role === "user") && isVisualMode(block.visuals))
+    next.visuals = block.visuals;
   if (
     typeof block.externalTurnId === "string" &&
     isPersistableId(block.externalTurnId)
@@ -1236,6 +1239,8 @@ function sanitizeBlock(
     );
     if (btwThreads) next.btwThreads = btwThreads;
   }
+  const notSent = sanitizeNotSent(block.notSent);
+  if (block.role === "user" && notSent) next.notSent = notSent;
   const noteCard = sanitizeNoteCard(block.noteCard);
   if (noteCard) next.noteCard = noteCard;
   const review = sanitizeReview(block.review);
@@ -1668,6 +1673,12 @@ function sanitizeAgentRun(value: unknown): AgentRunMeta | null {
         ...(row.preview && typeof row.preview === "object"
           ? { preview: row.preview as AgentStep["preview"] }
           : {}),
+        ...(typeof row.startedAt === "number"
+          ? { startedAt: row.startedAt }
+          : {}),
+        ...(typeof row.durationMs === "number"
+          ? { durationMs: row.durationMs }
+          : {}),
       },
     ];
   });
@@ -1933,6 +1944,38 @@ function sanitizeSecondOpinion(
     ...(files > 0 ? { files } : {}),
     ...(value.kind === "handoff" ? { kind: "handoff" as const } : {}),
     ...(value.continued === true ? { continued: true as const } : {}),
+  };
+}
+
+function sanitizeNotSent(value: Block["notSent"]): Block["notSent"] {
+  if (!value || typeof value.reason !== "string") return undefined;
+  const { resend } = value;
+  const note = sanitizeNoteCard(resend?.noteCard);
+  const handoff = resend?.handoffCard;
+  const secondOpinion = sanitizeSecondOpinion(resend?.secondOpinion);
+  return {
+    reason: value.reason.slice(0, 1000),
+    ...(resend && typeof resend.text === "string"
+      ? {
+          resend: {
+            text: resend.text,
+            ...(resend.intent === "plan" || resend.intent === "orchestrate"
+              ? { intent: resend.intent }
+              : {}),
+            ...(note && typeof resend.noteCard?.body === "string"
+              ? { noteCard: { ...note, body: resend.noteCard.body } }
+              : {}),
+            ...(handoff &&
+            typeof handoff.brief === "string" &&
+            HARNESSES.includes(handoff.from) &&
+            HARNESSES.includes(handoff.to)
+              ? { handoffCard: handoff }
+              : {}),
+            ...(secondOpinion ? { secondOpinion } : {}),
+          },
+        }
+      : {}),
+    ...(value.dismissed === true ? { dismissed: true as const } : {}),
   };
 }
 

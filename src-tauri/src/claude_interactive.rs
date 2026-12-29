@@ -225,6 +225,56 @@ fn validate_start(input: &StartInput) -> Result<(), String> {
     Ok(())
 }
 
+/// Fork (L-555): whether this Claude reports its background work on Stop.
+/// Checked on real 2.1.301, 2.1.302 and 2.1.356. A newer version that drops the
+/// lists still cannot be stopped: a Stop without them vetoes the shutdown.
+fn covers_background(version: &str) -> bool {
+    let mut parts = version
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .split('.')
+        .map(|part| part.parse::<u32>().ok());
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(Some(major)), Some(Some(minor)), Some(Some(patch)), None) => {
+            (major, minor, patch) >= (2, 1, 301)
+        }
+        _ => false,
+    }
+}
+
+/// Fork (L-555): whether a shell command can leave work running that Claude
+/// does not list. On Windows the shell tool is `PowerShell`, where `&` also
+/// calls a program, so only a trailing one starts a job.
+fn detaches_work(tool: &str, command: &str) -> bool {
+    let command = command.to_ascii_lowercase();
+    let named = |words: &[&str]| words.iter().any(|word| command.contains(word));
+    match tool {
+        "Bash" => {
+            // `&&` and redirects such as `2>&1` run in the foreground.
+            let rest = command
+                .replace("&&", "")
+                .replace(">&", "")
+                .replace("&>", "");
+            rest.contains('&') || named(&["nohup", "start-process", "disown", "setsid"])
+        }
+        "PowerShell" => {
+            command
+                .lines()
+                .any(|line| line.trim_end().trim_end_matches(';').ends_with('&'))
+                || named(&[
+                    "start-process",
+                    "start-job",
+                    "start-threadjob",
+                    "nohup",
+                    "saps ",
+                    "start ",
+                ])
+        }
+        _ => false,
+    }
+}
+
 fn hook_settings(url: &str, fast: bool) -> Value {
     let mut hooks = serde_json::Map::new();
     for event in [
@@ -244,6 +294,12 @@ fn hook_settings(url: &str, fast: bool) -> Value {
         "PostToolUse",
         "PostToolUseFailure",
         "PermissionRequest",
+        // Fork (L-554, L-556, L-557): reply text as it is written, an
+        // interrupted turn, and Claude changing model by itself. Claude ignores
+        // hook names it does not know, so older versions are unaffected.
+        "MessageDisplay",
+        "Interrupt",
+        "PostModelSwitch",
     ] {
         hooks.insert(event.into(), json!([{"matcher":"*", "hooks":[{
             "type":"http", "url":url, "timeout": if matches!(event, "PermissionRequest" | "PreToolUse") { 600 } else { 10 }
@@ -272,13 +328,13 @@ pub fn claude_interactive_start(
     {
         return Err("Interactive mode requires the native Claude executable on Windows. Select claude.exe in Settings → Providers.".into());
     }
-    // Version coverage is explicit. Unknown CLI releases keep working as chat,
-    // but are never auto-stopped until their background hooks are verified.
+    // Older or unknown CLI releases keep working as chat, but are never
+    // auto-stopped: their Stop hook may not list background work.
     let background_coverage =
         crate::harness::harness_probe_provider("claude".into(), Some(binary.clone()))
             .ok()
             .and_then(|p| p.version)
-            .is_some_and(|v| matches!(v.split_whitespace().next(), Some("2.1.301" | "2.1.302")));
+            .is_some_and(|v| covers_background(&v));
     let root = crate::provider_sessions::root_for(
         &app,
         &crate::provider_sessions::Provider::Claude,
@@ -432,8 +488,9 @@ pub fn claude_interactive_start(
         app.state(),
         pty_id(&input.session_id),
         input.cwd,
+        // Same as INTERACTIVE_COLS / INTERACTIVE_ROWS in claudeInteractiveTerminal.ts.
         120,
-        40,
+        100,
         Some(crate::pty::PtyProgram {
             binary,
             args,
@@ -512,6 +569,12 @@ fn handle_hook(live: Arc<Live>, mut request: tiny_http::Request) {
         return;
     }
     let event = value["hook_event_name"].as_str().unwrap_or("");
+    // Fork (L-554): a subagent's text is not shown in the chat, so it must not
+    // fill the event queue.
+    if event == "MessageDisplay" && !value["agent_id"].is_null() {
+        let _ = request.respond(tiny_http::Response::from_string("{}"));
+        return;
+    }
     let permission = is_interaction(&value);
     {
         let mut state = live.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -525,7 +588,7 @@ fn handle_hook(live: Arc<Live>, mut request: tiny_http::Request) {
             if let Some(phase) = root_hook_phase(&state.phase, event) {
                 state.phase = phase.into();
             }
-            if matches!(event, "Stop" | "StopFailure" | "SessionEnd")
+            if matches!(event, "Stop" | "StopFailure" | "Interrupt" | "SessionEnd")
                 && release_stale_requests(&mut state)
             {
                 live.changed.notify_all();
@@ -545,7 +608,7 @@ fn handle_hook(live: Arc<Live>, mut request: tiny_http::Request) {
             state.phase = "permission".into();
         }
     }
-    let id = live.event(value.clone());
+    let id = live.event(queued_hook(&live.root, &live.native_id, &value));
     let response = if permission {
         let deadline = Instant::now() + Duration::from_secs(590);
         let mut state = live.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -602,8 +665,13 @@ fn release_stale_requests(state: &mut LiveState) -> bool {
 
 fn root_hook_phase(current: &str, event: &str) -> Option<&'static str> {
     match event {
-        "SessionStart" | "Stop" | "StopFailure" | "PostCompact" if current == "sending" => None,
-        "SessionStart" | "Stop" | "StopFailure" | "PostCompact" => Some("ready"),
+        "SessionStart" | "Stop" | "StopFailure" | "Interrupt" | "PostCompact"
+            if current == "sending" =>
+        {
+            None
+        }
+        // Fork (L-556): an interrupted turn has no Stop hook.
+        "SessionStart" | "Stop" | "StopFailure" | "Interrupt" | "PostCompact" => Some("ready"),
         "UserPromptSubmit" | "PreCompact" | "PreToolUse" => Some("busy"),
         "SessionEnd" => Some("ended"),
         _ => None,
@@ -636,17 +704,8 @@ fn observe_background(state: &mut LiveState, value: &Value) {
     }
     if event == "PreToolUse" {
         let name = value["tool_name"].as_str().unwrap_or("");
-        let command = value["tool_input"]["command"]
-            .as_str()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if name.starts_with("mcp__")
-            || (name == "Bash"
-                && (command.contains('&')
-                    || command.contains("nohup")
-                    || command.contains("start-process")
-                    || command.contains("disown")))
-        {
+        let command = value["tool_input"]["command"].as_str().unwrap_or("");
+        if name.starts_with("mcp__") || detaches_work(name, command) {
             state.untracked_work = true;
         }
         if value["tool_input"]["run_in_background"] == true {
@@ -663,13 +722,21 @@ fn observe_background(state: &mut LiveState, value: &Value) {
             value["background_tasks"].as_array(),
             value["session_crons"].as_array(),
         ) {
-            state.background.retain(|key| !key.starts_with("task:"));
+            // Fork (L-516): the snapshot lists subagents too, so it replaces
+            // every key. A stopped subagent never gets its SubagentStop, and
+            // its leftover key kept the session from ever looking idle.
+            state.background.clear();
             state.uncertain_background = !crons.is_empty();
             for task in tasks {
                 match (task["id"].as_str(), task["status"].as_str()) {
                     (Some(id), Some(status)) => {
                         if !matches!(status, "completed" | "failed" | "killed" | "stopped") {
-                            state.background.insert(format!("task:{id}"));
+                            let prefix = if task["type"] == "subagent" {
+                                "agent"
+                            } else {
+                                "task"
+                            };
+                            state.background.insert(format!("{prefix}:{id}"));
                         }
                     }
                     _ => state.uncertain_background = true,
@@ -887,6 +954,65 @@ fn safe_transcript(root: &Path, id: &str, path: &Path) -> Option<PathBuf> {
     let root = root.join("projects").canonicalize().ok()?;
     let path = path.canonicalize().ok()?;
     (path.starts_with(root) && path.file_name()?.to_str()? == format!("{id}.jsonl")).then_some(path)
+}
+
+/// Fork (L-560): the call that started this subagent. Its hooks do not name it,
+/// but Claude notes it beside the subagent's own transcript.
+fn subagent_parent(root: &Path, id: &str, hook: &Value) -> Option<String> {
+    let agent = hook["agent_id"].as_str()?;
+    if agent.is_empty()
+        || !agent
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    let transcript = safe_transcript(root, id, Path::new(hook["transcript_path"].as_str()?))?;
+    let meta = transcript
+        .with_extension("")
+        .join("subagents")
+        .join(format!("agent-{agent}.meta.json"));
+    let mut bytes = Vec::new();
+    std::fs::File::open(meta)
+        .ok()?
+        .take(64 * 1024)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let meta = serde_json::from_slice::<Value>(&bytes).ok()?;
+    meta["toolUseId"].as_str().map(str::to_string)
+}
+
+/// The most of one text in a tool's result that waits in the event queue.
+const MAX_HOOK_RESULT_STRING: usize = 4 * 1024;
+
+/// Fork (L-559, L-560): the hook as the chat receives it: with the call its
+/// subagent belongs to, and without the bulk of a result (whole files, long
+/// output), which the chat reads from the saved transcript instead.
+fn queued_hook(root: &Path, id: &str, hook: &Value) -> Value {
+    fn trim(value: &mut Value) {
+        match value {
+            Value::String(text) if text.len() > MAX_HOOK_RESULT_STRING => {
+                let mut end = MAX_HOOK_RESULT_STRING;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+            }
+            Value::Array(items) => items.iter_mut().for_each(trim),
+            Value::Object(map) => map.values_mut().for_each(trim),
+            _ => {}
+        }
+    }
+    let mut hook = hook.clone();
+    if let Some(result) = hook.get_mut("tool_response") {
+        trim(result);
+    }
+    if hook["hook_event_name"] == "PreToolUse" {
+        if let Some(parent) = subagent_parent(root, id, &hook) {
+            hook["parent_tool_use_id"] = parent.into();
+        }
+    }
+    hook
 }
 
 /// Fork (L-242): where the forked conversation's new turn starts. Claude writes
@@ -1359,7 +1485,7 @@ const PROMPT_ACK_TIMEOUT: Duration = Duration::from_secs(15);
 fn hand_back_to_chat(state: &mut LiveState) -> Result<(), String> {
     let quiet = state
         .activity
-        .map_or(true, |at| at.elapsed() >= PROMPT_ACK_TIMEOUT);
+        .is_none_or(|at| at.elapsed() >= PROMPT_ACK_TIMEOUT);
     let stuck = !state.writing
         && !state.replies.values().any(Option::is_none)
         && (state.phase == "unconfirmed" || (state.phase == "sending" && quiet));
@@ -1490,7 +1616,7 @@ mod tests {
         assert!(read[1].len() < MAX_BODY as usize);
         assert!(read[1].contains("what is this?") && read[1].contains("[omitted"));
         // A large record still being written is left for the next poll.
-        let (lines, consumed, more) = read_records(&big.as_bytes()[..]).unwrap();
+        let (lines, consumed, more) = read_records(big.as_bytes()).unwrap();
         assert_eq!((lines.len(), consumed, more), (0, 0, false));
     }
 
@@ -1648,6 +1774,55 @@ mod tests {
     }
 
     #[test]
+    fn background_coverage_accepts_every_version_since_the_verified_one() {
+        for version in [
+            "2.1.301",
+            "2.1.302 (Claude Code)",
+            "2.1.356 (Claude Code)",
+            "2.2.0",
+            "3.0.1",
+        ] {
+            assert!(covers_background(version), "{version}");
+        }
+        for version in [
+            "2.1.300", "2.0.999", "1.9.400", "", "claude", "2.1", "2.1.x",
+        ] {
+            assert!(!covers_background(version), "{version}");
+        }
+    }
+
+    #[test]
+    fn only_commands_that_can_outlive_the_tool_count_as_untracked() {
+        for (tool, command) in [
+            ("Bash", "npm run dev &"),
+            ("Bash", "nohup ./server"),
+            ("PowerShell", "Start-Process notepad"),
+            ("PowerShell", "npm run dev &"),
+            ("PowerShell", "Start-Job { sleep 60 }"),
+        ] {
+            assert!(detaches_work(tool, command), "{tool}: {command}");
+        }
+        for (tool, command) in [
+            ("Bash", "cd app && npm test 2>&1 | tail -5"),
+            ("Bash", "make &> build.log"),
+            ("PowerShell", "& \"C:\\Tools\\app.exe\" --check 2>&1"),
+            ("Read", "a & b"),
+        ] {
+            assert!(!detaches_work(tool, command), "{tool}: {command}");
+        }
+    }
+
+    #[test]
+    fn an_interrupt_ends_the_turn_like_a_stop() {
+        assert_eq!(root_hook_phase("busy", "Interrupt"), Some("ready"));
+        assert_eq!(root_hook_phase("permission", "Interrupt"), Some("ready"));
+        // A paste waiting for Enter belongs to the next turn.
+        assert_eq!(root_hook_phase("sending", "Interrupt"), None);
+        assert_eq!(root_hook_phase("busy", "MessageDisplay"), None);
+        assert_eq!(root_hook_phase("busy", "PostModelSwitch"), None);
+    }
+
+    #[test]
     fn background_hooks_snapshot_completion_crons_and_unknown_coverage() {
         let mut state = LiveState::default();
         observe_background(
@@ -1659,18 +1834,22 @@ mod tests {
             &json!({"hook_event_name":"PreToolUse", "tool_input":{"run_in_background":true}}),
         );
         assert!(state.uncertain_background);
+        // Fork (L-516): the snapshot replaces every key, so the subagent it
+        // does not list is no longer waited on even without its SubagentStop,
+        // and the one it lists keeps its own key.
         observe_background(
             &mut state,
-            &json!({"hook_event_name":"Stop", "background_tasks":[{"id":"b", "status":"running"}], "session_crons":[]}),
+            &json!({"hook_event_name":"Stop", "background_tasks":[{"id":"b", "status":"running"}, {"id":"c", "type":"subagent", "status":"running"}], "session_crons":[]}),
         );
         assert_eq!(
             state.background,
-            HashSet::from(["agent:a".into(), "task:b".into()])
+            HashSet::from(["task:b".into(), "agent:c".into()])
         );
         observe_background(
             &mut state,
-            &json!({"hook_event_name":"SubagentStop", "agent_id":"a"}),
+            &json!({"hook_event_name":"SubagentStop", "agent_id":"c"}),
         );
+        assert_eq!(state.background, HashSet::from(["task:b".into()]));
         observe_background(
             &mut state,
             &json!({"hook_event_name":"Stop", "background_tasks":[], "session_crons":[]}),
@@ -1700,6 +1879,9 @@ mod tests {
                 .unwrap()
                 > 590
         );
+        for event in ["MessageDisplay", "Interrupt", "PostModelSwitch"] {
+            assert_eq!(settings["hooks"][event][0]["hooks"][0]["timeout"], 10);
+        }
         assert_eq!(settings["fastMode"], false);
         assert_eq!(settings["promptSuggestionEnabled"], false);
         assert!(settings.get("permissionMode").is_none());
@@ -1876,5 +2058,54 @@ mod tests {
         assert_eq!(root_hook_phase("sending", "UserPromptSubmit"), Some("busy"));
         assert_eq!(root_hook_phase("sending", "SessionEnd"), Some("ended"));
         assert_eq!(root_hook_phase("ready", "Notification"), None);
+    }
+
+    /// L-559, L-560: a subagent's tool hook names the call that started it, and
+    /// a big result does not wait in the queue whole.
+    #[test]
+    fn queued_hooks_name_the_subagents_call_and_drop_bulk() {
+        let root = std::env::temp_dir().join(format!("hook-{}", uuid::Uuid::new_v4()));
+        let project = root.join("projects").join("p");
+        let agents = project.join("chat").join("subagents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let transcript = project.join("chat.jsonl");
+        std::fs::write(&transcript, "").unwrap();
+        std::fs::write(
+            agents.join("agent-a1.meta.json"),
+            r#"{"agentType":"Explore","toolUseId":"toolu_1"}"#,
+        )
+        .unwrap();
+        let hook = |agent: &str, event: &str| {
+            json!({
+                "hook_event_name": event,
+                "agent_id": agent,
+                "transcript_path": transcript.to_string_lossy(),
+                "tool_input": { "content": "x".repeat(9000) },
+                "tool_response": { "agentId": "a1", "originalFile": "é".repeat(9000) },
+            })
+        };
+        let queued = queued_hook(&root, "chat", &hook("a1", "PreToolUse"));
+        assert_eq!(queued["parent_tool_use_id"], "toolu_1");
+        assert_eq!(queued["tool_response"]["agentId"], "a1");
+        assert!(
+            queued["tool_response"]["originalFile"]
+                .as_str()
+                .unwrap()
+                .len()
+                <= 4096
+        );
+        assert_eq!(
+            queued["tool_input"]["content"].as_str().unwrap().len(),
+            9000
+        );
+
+        let parent = |agent: &str, id: &str, event: &str| {
+            queued_hook(&root, id, &hook(agent, event))["parent_tool_use_id"].clone()
+        };
+        assert!(parent("a2", "chat", "PreToolUse").is_null());
+        assert!(parent("../subagents/a1", "chat", "PreToolUse").is_null());
+        assert!(parent("a1", "other", "PreToolUse").is_null());
+        assert!(parent("a1", "chat", "PostToolUse").is_null());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

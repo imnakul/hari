@@ -8,6 +8,7 @@ import {
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Composer } from "@/features/sessions/Composer";
+import { useReplyPicks } from "@/features/sessions/replyPicks";
 
 const runtime = vi.hoisted(() => ({
   os: "android",
@@ -16,6 +17,11 @@ const runtime = vi.hoisted(() => ({
   photos: vi.fn(async () => []),
   files: vi.fn(async () => []),
   camera: vi.fn(async () => []),
+  // Fork (Hari, L-511): the keyboard's handlers, and a draft's attachments.
+  keyboard: null as null | {
+    onStart?: (event: { progress: number; height: number }) => void;
+  },
+  draftAttachments: [] as object[],
 }));
 vi.mock("react-native", async () => {
   const { MockModal } = await import("./modalMock");
@@ -50,6 +56,8 @@ vi.mock("react-native", async () => {
     Image: () => null,
     Alert: { alert: vi.fn() },
     StyleSheet: { absoluteFill: {} },
+    // The field grows to a share of the screen (L-503).
+    useWindowDimensions: () => ({ width: 390, height: 844 }),
     Modal: MockModal,
     Pressable: ({
       children,
@@ -142,6 +150,7 @@ vi.mock("react-native-reanimated", () => {
       );
     },
     useAnimatedStyle: (fn: () => object) => fn,
+    useReducedMotion: () => false,
     useSharedValue: (initial: unknown) => {
       const ref = useRef<{
         get: () => unknown;
@@ -175,6 +184,8 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => ({
   frame: vi.fn(),
   shapes: { circle: vi.fn() },
 }));
+// Queueing a message gives a light tap (L-505).
+vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn(() => Promise.resolve()) }));
 vi.mock("expo-router", () => ({
   useNavigation: () => ({ addListener: () => () => {} }),
 }));
@@ -208,10 +219,16 @@ vi.mock("@/features/sessions/attachments", () => ({
   merge: vi.fn(),
   settle: vi.fn(),
   sendProblem: () => null,
-  isImage: () => false,
+  pickProblem: (reason: unknown) => (reason instanceof Error ? reason.message : String(reason)),
+  isImage: (attachment: { mimeType: string }) => attachment.mimeType.startsWith("image/"),
+}));
+vi.mock("react-native-keyboard-controller", () => ({
+  useKeyboardHandler: (handlers: typeof runtime.keyboard) => {
+    runtime.keyboard = handlers;
+  },
 }));
 vi.mock("@/features/sessions/drafts", () => ({
-  readDraft: () => ({ text: "", attachments: [] }),
+  readDraft: () => ({ text: "", attachments: runtime.draftAttachments }),
   writeDraft: vi.fn(),
 }));
 // Fork (Hari, L-299): the + menu grows up in place; shown here as its
@@ -241,6 +258,8 @@ vi.mock("@/features/sessions/liftHold", () => ({
   withLiftHeld: <T,>(run: () => Promise<T>) => run(),
 }));
 vi.mock("@/ui/LiquidView", () => ({ LiquidView: () => null }));
+// The composer's wallpaper glass (L-519); not under test here.
+vi.mock("@/features/sessions/ComposerGlass", () => ({ ComposerGlass: () => null }));
 vi.mock("@/ui/theme", () => ({
   useColors: () => ({}),
   useScheme: () => "dark",
@@ -290,6 +309,8 @@ beforeEach(() => {
   runtime.os = "android";
   runtime.offline = false;
   runtime.values = [];
+  runtime.keyboard = null;
+  runtime.draftAttachments = [];
   vi.clearAllMocks();
   container = document.createElement("div");
   document.body.append(container);
@@ -441,4 +462,135 @@ it("leaves a session's error for when the desktop is back, so it can't lock the 
   render(true, { notice });
   expect(container.querySelector("textarea")!.disabled).toBe(true);
   expect(container.textContent).toContain("Turn failed");
+});
+
+it("tucks the attachments into a stack and folds the context while the keyboard is up (L-511)", () => {
+  runtime.draftAttachments = ["a", "b", "c", "d"].map((id) => ({
+    id,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    size: 1,
+    uri: `file:///${id}.png`,
+    data: "x",
+  }));
+  render();
+  const stack = () => button("4 attachments").parentElement!.style;
+  const strip = () => container.querySelector("[data-scroll]")!.parentElement!.style;
+  const context = () => container.querySelector("span")!.parentElement!.parentElement!.style;
+  // Keyboard down: the strip shows, the stack doesn't take touches.
+  expect(strip().opacity).toBe("1");
+  expect(strip().pointerEvents).toBe("box-none");
+  expect(stack().opacity).toBe("0");
+  expect(stack().pointerEvents).toBe("none");
+  expect(context().opacity).toBe("1");
+  // Keyboard up: the strip and the plain context fold, the stack takes over.
+  act(() => runtime.keyboard?.onStart?.({ progress: 1, height: 300 }));
+  render();
+  expect(strip().opacity).toBe("0");
+  expect(strip().pointerEvents).toBe("none");
+  expect(stack().opacity).toBe("1");
+  expect(stack().pointerEvents).toBe("box-none");
+  expect(context().opacity).toBe("0");
+  // Two thumbnails and "+2": four in all.
+  expect(button("4 attachments").textContent).toBe("+2");
+});
+
+it("keeps a workspace picker in the context row while typing (L-511)", () => {
+  // A draft holds the card open.
+  runtime.draftAttachments = [
+    { id: "a", name: "a.png", mimeType: "image/png", size: 1, uri: "file:///a.png", data: "x" },
+  ];
+  render(true, { workspace: <span>Local</span> });
+  act(() => runtime.keyboard?.onStart?.({ progress: 1, height: 300 }));
+  render(true, { workspace: <span>Local</span> });
+  const row = [...container.querySelectorAll("span")].find((span) => span.textContent === "Local")!;
+  expect(row.parentElement!.parentElement!.style.opacity).toBe("1");
+  expect(button("1 attachment")).toBeTruthy();
+});
+
+// Fork (Hari, L-512): a second tap before the composer redraws used to send
+// the photos again without the words, which the desktop queued as
+// "4 attachments" mid-turn.
+const photos = () =>
+  ["a", "b", "c", "d"].map((id) => ({
+    id,
+    name: `${id}.jpg`,
+    mimeType: "image/jpeg",
+    size: 1,
+    uri: `file:///${id}.jpg`,
+    data: "x",
+  }));
+
+it("sends once when Send is pressed again before the composer redraws (L-512)", async () => {
+  runtime.draftAttachments = photos();
+  render();
+  type("Few things");
+  const sendButton = button("Send");
+  await act(async () => {
+    sendButton.click();
+    sendButton.click();
+  });
+  expect(send).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledWith("Few things", runtime.draftAttachments);
+
+  // Let go once it is sent: the next message goes too.
+  type("And one more");
+  await act(async () => button("Send").click());
+  expect(send).toHaveBeenLastCalledWith("And one more", []);
+});
+
+it("keeps one copy when Send is pressed twice while the computer is away (L-512)", () => {
+  runtime.offline = true;
+  runtime.draftAttachments = photos();
+  const queue = vi.fn();
+  render(true, { onQueue: queue });
+  type("Few things");
+  const sendButton = button("Send");
+  act(() => {
+    sendButton.click();
+    sendButton.click();
+  });
+  expect(queue).toHaveBeenCalledOnce();
+  expect(queue).toHaveBeenCalledWith("Few things", runtime.draftAttachments);
+});
+
+// Fork (Hari, L-577): options tapped in the reply above.
+it("writes a tapped option into the field, swaps it, and takes it back", () => {
+  const seen: string[][] = [];
+  function Probe() {
+    const picks = useReplyPicks("chat");
+    seen.push([...(picks?.picks ?? ["none"])]);
+    return (
+      <>
+        {["A", "B"].map((letter) => (
+          <button key={letter} type="button" aria-label={`pick ${letter}`} onClick={() => picks?.toggle("1", letter)} />
+        ))}
+      </>
+    );
+  }
+  const show = (picksFor?: string) =>
+    act(() =>
+      root.render(
+        <>
+          <Composer context="Project" branch="main" model="GPT" onSend={send} picksFor={picksFor} />
+          <Probe />
+        </>,
+      ),
+    );
+  const words = () => container.querySelector("textarea")!.value;
+  show("chat");
+  type("and add tests");
+  act(() => button("pick A").click());
+  expect(words()).toMatch(/^1A\b[\s\S]*and add tests$/);
+  expect(seen.at(-1)).toEqual(["1A"]);
+  act(() => button("pick B").click());
+  expect(words()).toMatch(/^1B\b/);
+  expect(words()).not.toContain("1A");
+  act(() => button("pick B").click());
+  expect(words()).toBe("and add tests");
+  expect(seen.at(-1)).toEqual([]);
+  // While the agent works, nothing can be picked.
+  show(undefined);
+  expect(seen.at(-1)).toEqual(["none"]);
+  expect(send).not.toHaveBeenCalled();
 });

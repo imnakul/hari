@@ -1,14 +1,167 @@
 # Changelog 06 — Hari Windows fork
 
-## 2026-12-08 19:00 IST — Hari takes in local93–local95; starts at 0.16.96 (L-480–L-491)
+## 2026-12-11 09:20 IST — Desktop watchdog for unanswered phone requests (L-507)
+- Type: fix
+- Why: the phone showed "Updating…" and then "Desktop window did not answer" on every send until Hari was force-quit.
+- Root cause: not confirmed. `webview-crashes.log` has nothing for the incident, so the page neither crashed nor was reported unresponsive. Ruled out: routing to a closed window (pruned) and a serial request queue (each request runs on its own). Left: a workspace call in the page that never settles, or a page that stopped running script; nothing recorded which.
+- What: after 25 s with no answer, the desktop pings the window (answered at once by the page). It answers → the phone hears Hari is still busy. It doesn't → the page is reloaded (at most 3 times in 2 minutes, as crash recovery) and the phone is told to try again, or to restart Hari past the limit. Every case goes to `mobile-bridge.log` in `%APPDATA%\com.nakulsrivastava.hari.desktop` with the method and window, so the next one shows which it was.
+- Files: [mobile_access.rs](src-tauri/src/mobile_access.rs), [webview_recovery.rs](src-tauri/src/webview_recovery.rs), [useMobileWorkspace.ts](src/features/mobile/hooks/useMobileWorkspace.ts), [useMobileWorkspace.test.ts](src/features/mobile/hooks/useMobileWorkspace.test.ts), [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: fe744739
+- Verified: desktop tsc ✅ vitest mobile + windowArgs 129 ✅; cargo check ✅ cargo test 1,077 ✅ (2 known macOS-only `fs.rs` failures) rustfmt ✅ — desktop check pending (next stall: read `mobile-bridge.log`)
+
+## 2026-12-11 09:20 IST — Hari: in-app notices and an offline send queue (L-506, L-505)
+- Type: feature
+- Why: "Saved on this phone", "Message not sent" and "Could not change the session" were Android's black alerts; and a message typed while the computer was away couldn't be sent at all.
+- What: a glass notice at the top replaces those alerts and the Schedules errors (it hides itself; tap to dismiss); questions that need an answer stay system dialogs. In a chat, Send while the computer can't be reached keeps the message and its attachments on the phone ("Sends when your computer reconnects…"), listed above the composer with Remove. When the computer is back they go one by one, oldest first, only to the computer they were written for; a failed one stays with its reason and Retry and holds the rest back, so nothing is sent twice or out of order. New sessions still need the computer.
+- Files: [notices.ts](mobile/src/ui/notices.ts), [Notice.tsx](mobile/src/ui/Notice.tsx), [_layout.tsx](mobile/src/app/_layout.tsx), [sessionChoice.ts](mobile/src/features/models/sessionChoice.ts), [outbox.ts](mobile/src/features/sessions/outbox.ts), [OutboxSync.tsx](mobile/src/features/sessions/OutboxSync.tsx), [OutboxStrip.tsx](mobile/src/features/sessions/OutboxStrip.tsx), [Composer.tsx](mobile/src/features/sessions/Composer.tsx), [ProjectScreen.tsx](mobile/src/features/workspace/ProjectScreen.tsx), [outbox.test.ts](mobile/tests/outbox.test.ts), test mocks in Composer / ProjectScreen tests
+- Commit: fe744739
+- Verified: Hari tsc ✅ lint ✅ vitest 477 ✅ — phone check pending
+
+## 2026-12-11 09:20 IST — Composer heights: Hari with attachments, desktop Share panel (L-503, L-504)
+- Type: fix
+- Why: a long Hari draft beside attachments showed about two lines; the desktop Share panel's box stayed one line.
+- Root causes: Hari's field is uncontrolled and is rebuilt with restored or dictated text, for which Android reports no content size, so its height stayed at the minimum. The Share box was a `rows={1}` textarea with nothing resizing it.
+- What: Hari measures the draft unseen at the field's width and sizes the field from that, up to 30% of the screen (at least 160 dp). The Share box uses the chat composer's `resizeComposer`, up to 40% of the window, then scrolls.
+- Files: [Composer.tsx](mobile/src/features/sessions/Composer.tsx), [ShareComposer.tsx](src/features/mobile/ui/ShareComposer.tsx), [Composer.test.tsx](mobile/tests/Composer.test.tsx) (mock)
+- Commit: fe744739
+- Verified: Hari tsc ✅ vitest ✅; desktop tsc ✅ — phone and desktop checks pending
+
+## 2026-12-11 09:20 IST — Hari model chooser: current first, then Switch (L-502)
+- Type: feature
+- Why: the chooser opened on a list of every model; effort and accounts needed another tap.
+- What: it opens on the selected model with its effort and other options and the provider's accounts. Switch lists providers under "Switching from Provider · Model", then that provider's models; picking one applies it and shows its options. Search stays.
+- Files: [ModelPicker.tsx](mobile/src/features/models/ModelPicker.tsx), [models/index.tsx](mobile/src/app/models/index.tsx), [model.tsx](mobile/src/app/sakha-profile/[sakhaId]/model.tsx), [ModelPicker.test.tsx](mobile/tests/ModelPicker.test.tsx)
+- Commit: fe744739
+- Verified: Hari tsc ✅ lint ✅ vitest ✅ — phone check pending
+
+## 2026-12-11 09:20 IST — Schedules: glass sheets, details sheet, offline models, background runs, "+" in a project (L-498 – L-501)
+- Type: feature + fix
+- Why: from trying schedules on the phone: drawers were solid black; the form had two save buttons; the Model chooser failed with the computer off; rows had no details view; a schedule ran only once Hari was opened; "+" inside a project asked for a project again.
+- Root cause (background runs): on Xiaomi / HyperOS a closed app isn't started by its alarm without Autostart and unrestricted battery; opening Hari re-armed the overdue alarm, which fired at once.
+- What: every ChoiceMenu drawer uses the More menu's glass (`SheetGlass`). The form keeps only Schedule. A row opens a glass details sheet with Edit / Delete at the top right. The model list is kept per computer and project, and shown offline with a note. Alarms are set as alarm clocks (Android shows the alarm icon). A Schedules card offers "Allow in the background" and, on Xiaomi, "Turn on Autostart". If Android refuses the send, a notification opens Hari to send it. A late send says so. "+" in one project starts a session there.
+- Files: [SheetGlass.tsx](mobile/src/ui/SheetGlass.tsx), [ChoiceMenu.tsx](mobile/src/ui/ChoiceMenu.tsx), [ScheduleSheet.tsx](mobile/src/features/schedules/ScheduleSheet.tsx), [BackgroundAccess.tsx](mobile/src/features/schedules/BackgroundAccess.tsx), [scheduleRun.ts](mobile/src/features/schedules/scheduleRun.ts), [schedules/index.tsx](mobile/src/app/schedules/index.tsx), [schedules/edit.tsx](mobile/src/app/schedules/edit.tsx), [useModelCatalog.ts](mobile/src/features/models/useModelCatalog.ts), [nativeLive.ts](mobile/src/features/liveUpdates/nativeLive.ts), [sessions.tsx](mobile/src/app/(tabs)/sessions.tsx), [HariSchedule.kt](mobile/modules/hari-live/android/src/main/java/expo/modules/harilive/HariSchedule.kt), [HariScheduleTask.kt](mobile/modules/hari-live/android/src/main/java/expo/modules/harilive/HariScheduleTask.kt), [HariLiveModule.kt](mobile/modules/hari-live/android/src/main/java/expo/modules/harilive/HariLiveModule.kt), module AndroidManifest.xml, test mocks (SessionToolbar, AndroidWorkspaceLine), [spec](docs/specs/hari-schedules-models-composer-plan.md), [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: fe744739
+- Verified: Hari tsc ✅ lint ✅ vitest 477 ✅ (watchFrames load failure is pre-existing) — needs a native build; phone check pending (closed-app schedule on the Xiaomi)
+
+## 2026-12-11 01:46 IST — Release 0.16.0-local98
+- Type: chore
+- Why: user asked to push and release these changes.
+- What: version 0.16.0-local98, carrying L-494 (scheduled prompts on the desktop and in Hari), L-495 (Working panel: one Done column, wider, smooth close), L-496 (Aside link fixes for Claude accounts) and L-497 (OpenCode's free models in Aside).
+- Files: version files (`package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock`, `src-tauri/tauri.conf.json`)
+- Commit: release commit after 35a32550; hari-landing changelog f485–f488
+- Verified: desktop tsc ✅ vitest 8,752 ✅; Hari tsc ✅; cargo test 1,077 ✅, 2 fail (fs.rs Homebrew PATH tests, macOS-only assumptions, file untouched) — desktop and phone checks for L-494 to L-497 pending
+
+## 2026-12-11 01:27 IST — OpenCode in Aside (L-497)
+- Type: feature
+- What: "Add models to Aside" also lists OpenCode's free models, under "Hari · OpenCode Free", so Ask Aside chats can run on them. Paid OpenCode models are left out, at the user's request. The Aside chats folder gets an opencode.json that switches Aside's MCP servers on for OpenCode there (the user's global OpenCode config has `aside` off).
+- Why: user request, to use OpenCode's free models from Aside's side panel.
+- Files: [asideModels.ts](src/features/aside-link/model/asideModels.ts), [models.ts](src/features/sessions/model/models.ts) (free check moved here from ModelPicker.tsx), [ModelPicker.tsx](src/features/sessions/ui/ModelPicker.tsx), [asideModels.test.ts](src/features/aside-link/model/asideModels.test.ts), [aside_link.rs](src-tauri/src/aside_link.rs), [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 35a32550
+- Verified: tsc ✅ vitest aside-link + sessions 2138 ✅ cargo test aside_link 12 ✅ rustfmt ✅ — Aside check pending
+
+## 2026-12-11 01:24 IST — Aside link: Aside tools for Claude accounts, memory pass, queued turns, short names (L-496)
+- Type: fix
+- Why: a Claude (Interactive) chat from Aside's side panel couldn't use the page: it searched for Aside's tools, found none and fell back to web search. Asking again showed "Hari did not start this turn" twice, and thinking stopped showing. The picker cut "Hari · Claude (Interactive) · …" so the account was hidden.
+- Root causes: (1) Hari Claude accounts run with their own config dir; on 2026-12-05 the `aside`/`aside-cu` servers were moved out of the account's `.claude.json` into `~/.claude.json`, which account sessions don't read. (2) Aside's memory pass now sends a second "Action items" step after our first answer; only the last message was checked, so it ran as a real turn in the user's chat (the stray "NONE" reply) and held the session. (3) The user's message queued behind it, and the 90-second start limit counted queue time, so Aside got the failure notice; when the queue later sent it, the message lost its request ID, so its reply never streamed back.
+- What: the Aside chats folder gets Aside's MCP servers as approved project servers (user entries kept). Any memory task in a request is answered `NONE` locally. Queued Aside messages show a waiting step, don't time out while queued, and keep their ID when sent. Claude providers are named "Hari · Claude · <account>".
+- Files: [aside_link.rs](src-tauri/src/aside_link.rs), [asideRequest.ts](src/features/aside-link/model/asideRequest.ts), [useAsideLink.ts](src/features/aside-link/hooks/useAsideLink.ts), [App.tsx](src/app/App.tsx), [asideModels.ts](src/features/aside-link/model/asideModels.ts), tests, [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 35a32550
+- Verified: tsc ✅ vitest 8750 ✅ (iconCatalog load timeout, passes alone) cargo test aside_link 12 ✅ rustfmt ✅ — Aside check pending (new chat uses aside repl; second message while busy; picker names)
+
+## 2026-12-11 00:48 IST — Working panel: one Done column, wider, smooth close (L-495)
+- Type: fix + style
+- Why: the Completed column split finished runs in two; cards were too narrow to read; closing the panel jumped (the glass frame disappeared at once while only the content faded). Also checked a console window that opened on its own: it was CapKit's debug build (`capkit\apps\desktop\src-tauri\target\debug\capkit-desktop.exe --background`, registered in HKCU Run as CapKit's launch at login), not Hari; L-493 is unaffected.
+- What: Done now holds every finished run, new ones (green) above opened ones (muted, "Opened"). Three columns, panel at least 1140px wide. Opening and closing scale the whole frame out of and back into the Working row (transform only, so the blur holds); the content fades a little faster.
+- Files: [LiveAgentsPreview.tsx](src/features/sessions/ui/LiveAgentsPreview.tsx), [LiveAgentsPreview.test.ts](src/features/sessions/ui/LiveAgentsPreview.test.ts), [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 35a32550
+- Verified: tsc ✅ vitest LiveAgentsPreview + SidebarRename 115 ✅ — desktop check pending (width, Done order, close animation)
+
+## 2026-12-10 02:25 IST — Scheduled prompts from the desktop and Hari (L-494)
+- Type: feature
+- Why: queue a prompt for later (e.g. when a usage limit resets at 3 a.m.) from the phone or PC, and have it sent even if the computer is asleep.
+- What: a Scheduled clock in the title bar and a Scheduled place in Hari (More → Scheduled) list prompts set to send later, with add, edit and delete. Each runs once at its time in a new chat (chosen provider, model and account) or an existing chat. The computer keeps and sends them; the phone keeps a copy, queues changes while the computer is off, and at the set time sends the run or wakes the computer first (Wake-on-LAN) with the monitor kept off. Results and failures show in the list and the bell on both. The Sakha panel leaves room for the new title-bar button.
+- Files: [scheduled_prompts.rs](src-tauri/src/scheduled_prompts.rs), [mobile_access.rs](src-tauri/src/mobile_access.rs), [mobile_pc.rs](src-tauri/src/mobile_pc.rs), [session_store.rs](src-tauri/src/session_store.rs), [lib.rs](src-tauri/src/lib.rs), [App.tsx](src/app/App.tsx), [WindowControls.tsx](src/app/shell/WindowControls.tsx), [scheduled-prompts/](src/features/scheduled-prompts/), [notificationCenter.ts](src/features/notifications/model/notificationCenter.ts), [NotificationBell.tsx](src/features/notifications/ui/NotificationBell.tsx), [useMobileWorkspace.ts](src/features/mobile/hooks/useMobileWorkspace.ts), [SakhaSidebar.tsx](src/features/sakhas/ui/SakhaSidebar.tsx), Hari: [schedules/](mobile/src/features/schedules/), [app/schedules/](mobile/src/app/schedules/), [HariSchedule.kt](mobile/modules/hari-live/android/src/main/java/expo/modules/harilive/HariSchedule.kt), [HariScheduleTask.kt](mobile/modules/hari-live/android/src/main/java/expo/modules/harilive/HariScheduleTask.kt), AndroidManifest.xml, HariLiveModule.kt, nativeLive.ts, index.ts, _layout.tsx, MoreMenu.tsx, SceneFade.tsx, notificationFeed.ts, notifications/index.tsx, ConnectionProvider.tsx; [spec](docs/specs/scheduled-prompts-plan.md), [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 35a32550
+- Verified: desktop tsc ✅ vitest 8,750 ✅ (iconCatalog timed out once under full-suite load, passes alone); cargo test scheduled_prompts 8 ✅ clippy (no new warnings) ✅ rustfmt check ✅; Hari tsc ✅ expo lint (changed files) ✅; Kotlin not compiled (needs a Gradle build) — desktop and phone checks pending
+
+## 2026-12-09 15:31 IST — Release 0.16.0-local97
+- Type: chore
+- Why: user asked to push and release these changes.
+- What: version 0.16.0-local97, carrying L-492 (clearer process list, Stop all idle for Interactive chats), L-493 (no console window flashing up from Antigravity checks) and the wider Working panel (L-485).
+- Files: version files (`package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock`, `src-tauri/tauri.conf.json`)
+- Commit: release commit after 258390dc; hari-landing changelog f483–f484 (6e466b9 on redesign/workday)
+- Verified: desktop tsc ✅ vitest 8,744 ✅ (iconCatalog timed out once under full-suite load, passes alone); cargo test 1,068 ✅, 2 fail (fs.rs Homebrew PATH tests, macOS-only assumptions, file untouched) — desktop checks for L-492, L-493 pending
+
+## 2026-12-09 15:07 IST — No console window flashing up from Antigravity checks (L-493)
+- Type: fix
+- Why: coming back to the app and typing in the composer, a terminal window flashed up and took focus. A process trace showed Windows Terminal (OpenConsole) opening right after the app ran `agy --print /usage`: agy started its background updater, which ran `agy --version` in a new visible console. Only once per updater interval, which matched "only the first time after a few minutes".
+- What: the app's one-off `agy` checks (version, models, /usage, /credits) set `AGY_CLI_DISABLE_AUTO_UPDATE=1`, so they no longer start the updater. Chats and the user's own terminal still keep agy up to date.
+- Files: [harness.rs](src-tauri/src/harness.rs) (`skip_agy_updater`), [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 258390dc
+- Verified: cargo test one_off_agy_checks_skip_the_updater ✅ clippy (no new warnings) ✅ — desktop check pending (no flash after 5+ minutes away)
+
+## 2026-12-09 12:25 IST — Stop all idle works for Interactive chats; process list says what each process is (L-492)
+- Type: fix + feature
+- Why: Stop all idle stayed greyed out: it required a chat to have exactly one process, but Interactive Claude always runs its MCP servers (aside, tabularis) as children. The list showed seven "Web view helper" rows and several conhost.exe rows with no way to tell them apart.
+- What: Interactive chats qualify for Stop all idle again (parked only when the chat's own ready check passes). Web view helpers are named by role (GPU, page, network, storage, sound, crash reporter), console hosts by the chat or terminal they serve, and each process shows its arguments, with the full command on hover. Command lines are read once per process and cached.
+- Files: [processMonitorModel.ts](src/app/shell/processMonitorModel.ts), [ProcessMonitor.tsx](src/app/shell/ProcessMonitor.tsx), [ProcessMonitor.test.ts](src/app/shell/ProcessMonitor.test.ts), [process_stats.rs](src-tauri/src/process_stats.rs), [process_stop.rs](src-tauri/src/process_stop.rs), [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 258390dc
+- Verified: desktop tsc ✅ vitest src/app/shell 288 ✅ cargo process_stats/process_stop 9 ✅ — desktop check pending
+
+## 2026-12-08 19:32 IST — Working panel wider so cards fit (L-485)
+- Type: fix
+- Why: with four columns at 720 px each column was about 175 px, so card names were cut short and the finish time ran past the card ("1m 5").
+- What: the panel's minimum width is 960 px (about 240 px per column); a narrower window still caps it at the room left.
+- Files: `src/features/sessions/ui/LiveAgentsPreview.tsx` (`PANEL_MIN_WIDTH`), [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 258390dc
+- Verified: desktop tsc ✅ vitest LiveAgentsPreview ✅ — desktop check pending
+
+## 2026-12-08 18:41 IST — Release 0.16.0-local96
+- Type: chore
+- Why: user asked to push and release these changes.
+- What: version 0.16.0-local96, carrying L-489 (pasted control characters send; stale background label), L-490 (stop a background task directly, PC and Hari) and L-491 (picked accent is the app-wide accent).
+- Files: version files (`package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock`, `src-tauri/tauri.conf.json`)
+- Commit: release commit after 4072fe3c; hari-landing changelog f480–f482 on redesign/workday
+- Verified: as in the L-489, L-490 and L-491 entries — desktop and phone checks pending
+
+## 2026-12-08 15:28 IST — Rule: shipped features also go to the landing changelog
+- What: a push that ships a user-visible feature now also adds it to hari-landing's public changelog, in that file's format.
+- Files: `AGENTS.md` (line 14) one-line rule; `docs/WORKING-AGREEMENT.md` (Records) format and what to skip
+- Verified: docs only | manual: none
+- Commit: uncommitted
+
+## 2026-12-08 17:51 IST — The picked accent colour is the app-wide accent (L-491)
+- Type: fix
+- Why: Accent hover, selected switch pills, selected rows, badges and links stayed blue after picking another accent: the pick only reached the send button, bubbles and switches.
+- What: picking an accent also sets the app's accent colour, so everything that uses the accent follows it (workspace themes included). A grey or white pick keeps the theme's accent. The setting's description says so.
+- Files: `src/features/settings/model/appearance.ts`, `src/features/settings/ui/SettingsView.tsx`, [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 4072fe3c
+- Verified: desktop tsc ✅ vitest settings 569 ✅ (140 "transformCallback" errors already there before) — desktop check pending
+
+## 2026-12-08 12:52 IST — Stop a background task directly, from the PC or the phone (L-490)
+- Type: feat
+- Why: the × beside a background task sent Claude a "stop this task" message, which failed while Claude couldn't take messages (Metro kept running) and used tokens; the phone had no control at all.
+- What: in Interactive Claude chats the × ends the task's process tree on the computer, found by its command under that chat's own Claude only; it asks Claude only when no single process matches. Hari shows the "running in background" row under the last reply with the same ×.
+- Files: `src-tauri/src/process_stop.rs` (+ test), `lib.rs`, `mobile_access.rs`, `src/integrations/harness/providers/claude/claudeInteractive.ts`, `src/features/sessions/ui/SessionPane.tsx`, `AgentTranscript.tsx`, `src/app/App.tsx`, `src/features/mobile/model/mobileTranscript.ts` (+ test), `mobile/src/features/sessions/TranscriptTurn.tsx`, `mobile/src/features/workspace/WorkspaceProvider.tsx`, `types.ts`, [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 4072fe3c
+- Verified: desktop tsc ✅ vitest mobile model, Claude provider and apply 567 ✅ cargo test process_stop and mobile_access ✅; Hari tsc ✅ lint ✅ vitest 467/471 (same 4 known failures) — desktop and phone checks pending
+
+## 2026-12-08 12:32 IST — Pasted errors send; finished background tasks stop showing as running (L-489)
+- Type: fix
+- Why: a pasted Hari error carried an invisible control byte ("Error code ⊠"), so Interactive Claude refused every message containing it, from the desktop and from the phone. Each refused send also made the chat ignore Claude's later "background tasks ended" update, so "1 task running in background · Start Metro for Hari Dev" stayed after Metro had stopped.
+- What: stray control characters are removed and the rest is sent (tabs, line breaks and the slash-command block unchanged); background-task updates reach the chat whichever send is newest, and a new send hands over the current list.
+- Files: `src/integrations/harness/providers/claude/claudeInteractive.ts`, `claudeInteractivePrompt.ts` (+ test), `src/app/App.tsx`, [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md)
+- Commit: 4072fe3c
+- Verified: desktop tsc ✅ vitest Claude provider, apply and background tests 440 ✅ — desktop check pending
+## 2026-12-08 19:00 IST — Hari takes in local93–local95; starts at 0.16.96 (L-480–L-488, L-592–L-594)
 - Type: merge
 - Why: the old repo got 7 commits (6–8 Dec, releases local93–local95) after the Hari rename branched off; the new `imnakul/hari` repo must carry them.
-- What: merged `nakul/windows-support-upstream-0.16.0` (L-480 several computers, L-481 default account, L-482 Working row, L-483 glass by area, L-484 continue after deleted history, L-485 Completed column, L-486 grouped Recent, L-487 header pill, L-488 reply and Share footers). Conflicts were the rename against new code: took the new code, then `node scripts/rebrand.mjs --apply` (22 files). The rename work's own IDs moved to L-489 (data import), L-490 (versions and releases), L-491 (Hari everywhere). Version 0.16.96, just above local95 (Android 160096 > 160095). README lists the new features.
+- What: merged `nakul/windows-support-upstream-0.16.0` (L-480 several computers, L-481 default account, L-482 Working row, L-483 glass by area, L-484 continue after deleted history, L-485 Completed column, L-486 grouped Recent, L-487 header pill, L-488 reply and Share footers). Conflicts were the rename against new code: took the new code, then `node scripts/rebrand.mjs --apply` (22 files). The rename work's own IDs moved to L-592 (data import), L-593 (versions and releases), L-594 (Hari everywhere). Version 0.16.96, just above local95 (Android 160096 > 160095). README lists the new features.
 - Files: [LOCAL-FEATURES.md](docs/LOCAL-FEATURES.md:3), [README.md](README.md:60), [monocode2harimigration.md](monocode2harimigration.md:7), version files, the 22 renamed files from the merge
 - Commit: merge commit
 - Verified: desktop tsc ✅ vitest 8,765 ✅ (`SettingsView` appearance, pre-existing) windowArgs 3 ✅ | Hari tsc ✅ lint ✅ (2 pre-existing warnings) vitest 469 ✅ (4 ProjectScreen + watchFrames, pre-existing) | cargo test 1,080 ✅ fmt ✅ | scripts 12 ✅ | rename tool 0 changes
 
-## 2026-12-07 18:10 IST — Hari app ids from nakulsrivastava.com (L-491)
+## 2026-12-07 18:10 IST — Hari app ids from nakulsrivastava.com (L-594)
 - Type: chore
 - Why: user owns `nakulsrivastava.com` (landing page `hari.nakulsrivastava.com`), not `imnakul.com`; the phone id also lacked a suffix, so the two apps were not named alike.
 - What: desktop `com.nakulsrivastava.hari.desktop` (dev `.dev`), phone `com.nakulsrivastava.hari.phone` (dev `.phone.dev`), keyring `com.nakulsrivastava.hari.clickup` / `.mobile`, host label `com.nakulsrivastava.hari.host`; the importer maps the former ids to these. Records reworded so the rename tool finds nothing to change.
@@ -17,10 +170,10 @@
 - Commit: dc8666a8 and the follow-up
 - Verified: desktop tsc ✅ vitest (legacy, phone banners, updater) 46 ✅ | Hari tsc ✅ appConfig 4 ✅ | host service 8 ✅ | cargo legacy_import 7 ✅ mobile_access 5 ✅ fmt ✅ | rename tool 0 changes
 
-## 2026-12-07 16:30 IST — Hari: own repo, every former name renamed, data import, release on push (L-489, L-490, L-491)
+## 2026-12-07 16:30 IST — Hari: own repo, every former name renamed, data import, release on push (L-592, L-593, L-594)
 - Type: chore (rename) + feature (import, releases)
 - Why: user asked for a separate Hari repo with no trace of the upstream app's name in code, packages, data or logo; a README listing every feature; `main` + `feature-development-local16`; a release with a version bump for Windows and Android on every push to `main`.
-- What: the brand becomes Hari everywhere (ids `com.nakulsrivastava.hari.*`, `hari.db`, `~/.hari`, `HARI_*` env vars, crates `hari`/`hari-mobile-link`, packages `hari-desktop`/`hari-mobile`, phone package `com.nakulsrivastava.hari.phone`, link handshake `hari-mobile/1`, logo and installer art); the cross-project agents are now called Sakhas (UI, code, files, routes, commands, tables). A one-time importer copies the old app's data, databases, localStorage and keyring entries on first launch (L-489). Versions are MAJOR.MINOR.BUILD from 0.16.93; every push to `main` bumps BUILD, `#minor`/`#major` more, then builds the installer and APK (L-490). `scripts/rebrand.mjs` re-applies the rename after upstream merges (L-491). New README with every feature; LICENSE keeps the upstream MIT notice and adds Nakul's; NOTICE, AGENTS, NOTES, WORKING-AGREEMENT and building docs updated. Every change is listed in `monocode2harimigration.md`.
+- What: the brand becomes Hari everywhere (ids `com.nakulsrivastava.hari.*`, `hari.db`, `~/.hari`, `HARI_*` env vars, crates `hari`/`hari-mobile-link`, packages `hari-desktop`/`hari-mobile`, phone package `com.nakulsrivastava.hari.phone`, link handshake `hari-mobile/1`, logo and installer art); the cross-project agents are now called Sakhas (UI, code, files, routes, commands, tables). A one-time importer copies the old app's data, databases, localStorage and keyring entries on first launch (L-592). Versions are MAJOR.MINOR.BUILD from 0.16.93; every push to `main` bumps BUILD, `#minor`/`#major` more, then builds the installer and APK (L-593). `scripts/rebrand.mjs` re-applies the rename after upstream merges (L-594). New README with every feature; LICENSE keeps the upstream MIT notice and adds Nakul's; NOTICE, AGENTS, NOTES, WORKING-AGREEMENT and building docs updated. Every change is listed in `monocode2harimigration.md`.
 - Decision: docs/DECISIONS.md 2026-12-07 (Hari becomes its own repo).
 - Files: [monocode2harimigration.md](monocode2harimigration.md:1), [README.md](README.md:1), [legacy_import.rs](src-tauri/src/legacy_import.rs:1), [legacyNames.ts](src/platform/legacy/legacyNames.ts:1), [importLegacyStorage.ts](src/platform/legacy/importLegacyStorage.ts:1), [rebrand.mjs](scripts/rebrand.mjs:1), [bump-version.mjs](scripts/bump-version.mjs:1), [hari-release.yml](.github/workflows/hari-release.yml:1), [app.config.js](mobile/app.config.js:1), about 1,250 renamed or edited files (list in the migration record)
 - Commit: this commit
@@ -640,3 +793,7 @@
 - Decision: [DECISIONS.md — Antigravity keeps the id](../DECISIONS.md#2026-12-01--antigravity-keeps-the-id-antigravity-cli-shown-as-antigravity); also records why L-431 runs on `agy acp`. New `docs/DECISIONS.md`, with a Records rule in `WORKING-AGREEMENT.md`.
 - Commit: 02d0813d
 - Verified: desktop tsc ✅; vitest src 7952 passed, 1 failed under load (iconCatalog timeout, passes alone 5/5) ✅; Hari tsc/lint not run here (mobile `node_modules` missing on this machine; one string changed); manual: the label in the picker, Settings and Hari
+
+---
+
+Closed 2026-12-11 09:22 IST · last commit bdf66df9 · continues in [CHANGELOG-07.md](CHANGELOG-07.md)

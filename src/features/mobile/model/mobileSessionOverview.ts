@@ -1,3 +1,4 @@
+import { isCheckTask } from "../../checks/model/checkTasks";
 import type { Note } from "../../notes/notes";
 import { loadNotes } from "../../notes/notes";
 import { sessionNoteGroups } from "../../notes/sessionNotes";
@@ -112,7 +113,9 @@ export async function mobileSessionOverview(
     loadSessionPanel(session.id).catch(
       (): SessionPanelData => ({ version: 1, points: [], bookmarks: [] }),
     ),
-    loadTasks().catch((): Task[] => []),
+    loadTasks()
+      .then((rows) => rows.filter((task) => !isCheckTask(task)))
+      .catch((): Task[] => []),
     loadNotes().catch((): Note[] => []),
   ]);
   return buildSessionOverview({

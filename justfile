@@ -272,6 +272,13 @@ phone-versions:
     @"Hari:     " + (({{adb}} shell dumpsys package {{release_package}} | Select-String versionName | Select-Object -First 1) -replace '\s+', ' ')
     @"Hari Dev: " + (({{adb}} shell dumpsys package {{dev_package}} | Select-String versionName | Select-Object -First 1) -replace '\s+', ' ')
 
+# ─── Code search ─────────────────────────────────────────────────────
+
+# Re-index GitNexus code search now (keeps concept search when the index has it; 0 = no node limit, this repo is over 50,000)
+[group('code search')]
+index:
+    @$extra = @(); if ((Get-Content .gitnexus/meta.json -Raw) -match '"embeddings"\s*:\s*[1-9]') { $extra = @('--embeddings', '0') }; node .gitnexus/run.cjs analyze --index-only @extra; if ($LASTEXITCODE) { throw "Indexing failed." }
+
 # ─── Release ─────────────────────────────────────────────────────────
 
 # Show the current app version
@@ -358,7 +365,7 @@ backup-config:
     $paths = @(
       "CLAUDE.md", "settings.json", "settings.local.json", "memory", "session-backups" | ForEach-Object { Join-Path $account.FullName $_ }
     ) + (Get-ChildItem (Join-Path $account.FullName "skills") -Directory | Where-Object Name -ne ".trash" | ForEach-Object FullName) + (
-      "sakhas", "share-settings.json", "phone-apps.json", "phone-minimal.json", "share-bar.json", "wallpaper", "backgrounds", "project-logos", "note-assets" | ForEach-Object { Join-Path $base $_ }
+      "sakhas", "settings-backup.json", "share-settings.json", "phone-apps.json", "phone-minimal.json", "share-bar.json", "wallpaper", "backgrounds", "project-logos", "note-assets" | ForEach-Object { Join-Path $base $_ }
     )
     foreach ($path in $paths) { if (Test-Path $path) { chezmoi add $path } }
     $repo = chezmoi source-path

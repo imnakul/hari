@@ -14,6 +14,7 @@ import {
   Target,
 } from "../../../shared/ui/icons";
 import { listen } from "@tauri-apps/api/event";
+import { isCheckTask } from "../../checks/model/checkTasks";
 import { copyText } from "../../../platform/tauri/clipboard";
 import {
   CelebrationBurst,
@@ -270,7 +271,10 @@ export function TasksView({
     return groups;
   }, [visible, selectedDay]);
   const activeTasks = useMemo(
-    () => tasks.filter((task) => showArchived || task.archivedAt === undefined),
+    () =>
+      tasks.filter(
+        (task) => !isCheckTask(task) && (showArchived || task.archivedAt === undefined),
+      ),
     [tasks, showArchived],
   );
   const focusCount = useMemo(

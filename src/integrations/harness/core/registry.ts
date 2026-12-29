@@ -1,3 +1,4 @@
+import { canResearchOnly } from "./researchOnly";
 import type { NativeContextBreakdown } from "../../../features/sessions/model/contextBreakdown";
 import type {
   Attachment,
@@ -55,6 +56,11 @@ export type HelperPromptInput = {
   outputSchema?: Record<string, unknown>;
   /** Fork (L-221): images for the Whiteboard agent. Claude, Codex and OpenCode send them; others ignore them. */
   attachments?: Attachment[];
+  /**
+   * Fork (L-527): the helper may search and fetch web pages, nothing else.
+   * Only Claude honours it (`HELPER_WEB_PROVIDERS`); others keep no tools.
+   */
+  allowWeb?: boolean;
 };
 
 /** One-shot, isolated text generation shared by titles and side questions. */
@@ -345,6 +351,8 @@ export function sendHarnessTurn(input: SendTurnInput & { harness: HarnessId }) {
     if (!adapter.live) {
       throw new Error(`${input.harness} is not connected yet`);
     }
+    if (input.researchOnly && !canResearchOnly(input.harness))
+      throw new Error(`${input.harness} can't be limited to reading and searching.`);
     cancelIdlePark(input.sessionId);
     const controlled = typeof isTauri === "function" && isTauri();
     if (controlled)

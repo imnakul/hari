@@ -27,10 +27,15 @@ import { radii, themedStyles, useColors, withAlpha } from "@/ui/theme";
 
 const KIND: Record<FeedKind, { label: string; icon: IconName }> = {
   finished: { label: "Finished", icon: "check" },
+  failed: { label: "Failed", icon: "info" },
   approval: { label: "Needs approval", icon: "shield" },
   question: { label: "Question", icon: "info" },
   automationSucceeded: { label: "Automation", icon: "automation" },
   automationFailed: { label: "Automation failed", icon: "automation" },
+  scheduleSent: { label: "Scheduled prompt", icon: "clock" },
+  scheduleFailed: { label: "Scheduled prompt failed", icon: "clock" },
+  followUpdate: { label: "Pull request or build", icon: "branch" },
+  followFailed: { label: "Pull request or build needs you", icon: "branch" },
 };
 /** How far a row slides before letting go removes it. */
 const SWIPE_DISTANCE = 96;
@@ -189,7 +194,10 @@ function NotificationRow({
   const colors = useColors();
   const kind = KIND[item.kind];
   const tint =
-    item.kind === "automationFailed"
+    item.kind === "failed" ||
+    item.kind === "automationFailed" ||
+    item.kind === "scheduleFailed" ||
+    item.kind === "followFailed"
       ? colors.deletions
       : item.kind === "approval" || item.kind === "question"
         ? colors.caution

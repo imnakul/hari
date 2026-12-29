@@ -4,8 +4,11 @@ This file records the move from the upstream app, **MonoCode**, to **Hari**: eve
 every file that moved, the one-time data import, the new release setup, and how to keep taking
 upstream changes. It is one of the few files allowed to name the former app (list in §7.3).
 
-- Date: 2026-12-07, merged with the old line through `0.16.0-local95` on 2026-12-08 (Hari 0.16.96). Feature IDs: L-489 (data import), L-490 (versions and releases),
-  L-491 (rename). Changelog: `docs/changelog/CHANGELOG-06.md`.
+- Date: 2026-12-07, merged with the old line through `0.16.0-local95` on 2026-12-08 (Hari 0.16.96). Feature IDs: L-592 (data import), L-593 (versions and releases),
+  L-594 (rename). Changelog: `docs/changelog/CHANGELOG-06.md`.
+- Second merge, 2026-12-29: the old line through `0.16.2-local15` plus its settings backup (L-591),
+  86 commits. The three feature IDs above were L-489 to L-491 until then; the old line had used
+  those numbers for other features.
 - Starting point: branch `nakul/windows-support-upstream-0.16.0` of
   `imnakul/hari---Multiagent-Harness-with-Task-Session-Manager` at `0.16.0-local92` (later merged through `0.16.0-local95`), which was a
   GitHub fork of upstream. Hari is a separate repo, `imnakul/hari`, with the full git history and two
@@ -135,12 +138,12 @@ every line: `git show --stat <rename commit>` and `git show <rename commit> -- <
 ## 5. Your data: the one-time importer
 
 Hari uses new ids everywhere, so on its own it would start empty. One isolated module copies the old
-data on the first launch (**L-489**):
+data on the first launch (**L-592**):
 
 - `src-tauri/src/legacy_import.rs`, called at the top of `run()` in `src-tauri/src/lib.rs`, before any
   window exists (the WebView profile with localStorage lives in the app data folder).
 - `src/platform/legacy/legacyNames.ts` and `src/platform/legacy/importLegacyStorage.ts`, imported first
-  by every web entry point (`src/main.tsx`, quick composer, share bar, hibernate countdown, floating
+  by every web entry point (`src/boot.ts`, `src/main.tsx`, quick composer, share bar, hibernate countdown, floating
   Sakha), rename localStorage keys and values once (marker `hari:legacy-storage-imported`).
 
 What it does, once:
@@ -155,14 +158,18 @@ What it does, once:
 4. Rewrites JSON and JSONL: object keys, single-token values, and paths that point into the old
    folders.
 5. Merges `~/.monocode` into `~/.hari` and `~/.monocode-host` into `~/.hari-host`.
-6. Copies the ClickUp token and the phone-link identity in the OS keyring (only when Hari has none).
+6. Copies the ClickUp token, the phone-link identity, the online sync code (Learn, Resources) and the
+   webhook secrets in the OS keyring (only when Hari has none).
+   `settings-backup.json` (L-591) is one of the files rewritten in step 4: when the copied browser
+   storage is empty, `src/boot.ts` renames what is there first and then restores from that file.
 7. Writes `.legacy-import.json` with any errors. Nothing here can stop the app from starting.
 
-What it leaves alone: free text (chat messages, notes, Sakha memory files), every path outside the old
+What it leaves alone: free text (chat messages, notes, Sakha memory files), a project label that is
+its folder's name, every path outside the old
 folders (project folders keep their real names), and the old folders themselves, which are never
 changed or deleted. Remove them by hand once Hari looks right.
 
-Tests: `cargo test -p hari legacy_import` (7) and `npx vitest run src/platform/legacy` (24).
+Tests: `cargo test -p hari legacy_import` (10) and `npx vitest run src/platform/legacy` (26).
 
 ## 6. Releases moved to the new repo
 
@@ -207,6 +214,16 @@ Follow `docs/NOTES.md` (the intake runbook). The Hari-specific part:
    this move.
 6. Gates (§10), `npx vitest run src/platform/tauri/windowArgs.test.ts`, and
    `git grep -niI monocode` (only the files in §7.3 may match).
+
+### 7.2a Taking the old fork line in
+
+A plain merge conflicts wherever a name changed. Instead, rename both sides first:
+
+1. Make two throwaway commits: the last merged commit of the old line and its new head, each with
+   `rebrand.mjs --apply` run on it, the second on top of the first.
+2. `git cherry-pick -n` the second one. Only real conflicts remain (11 files for 86 commits).
+3. Keep Hari's version numbers, pictures and release workflow, then commit with the old line's real
+   head as second parent, so the next merge starts from there.
 
 ### 7.3 Files allowed to hold the former names
 
@@ -262,7 +279,7 @@ Other settings:
 
 ## 9. Versions and releases
 
-**L-490.** Versions are `MAJOR.MINOR.BUILD`; Hari starts at **0.16.96** (the old line ended at
+**L-593.** Versions are `MAJOR.MINOR.BUILD`; Hari starts at **0.16.96** (the old line ended at
 `0.16.0-local95`, so the build number simply continues).
 
 - Every push to `main` raises BUILD: `0.16.96` → `0.16.97`.

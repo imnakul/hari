@@ -50,14 +50,14 @@ export function applyHarnessEvents(
       next = applyExternalTranscriptEvents(next, event.turnId, phoneEvents);
       continue;
     }
-    if (event.type !== "message.delta" && event.type !== "reasoning.delta") {
+    if (!isPlainDelta(event)) {
       next = applyHarnessEvent(next, event);
       continue;
     }
     const texts = [event.text];
     while (index + 1 < events.length) {
       const following = events[index + 1];
-      if (following.type !== event.type) break;
+      if (following.type !== event.type || !isPlainDelta(following)) break;
       texts.push(following.text);
       index++;
     }
@@ -81,14 +81,20 @@ export function applyHarnessEvent(
     case "externalTurn.event":
     case "externalTurn.finished":
       return applyExternalTurnEvent(session, event);
+    case "message.preview":
+      return setLiveText(session, event);
     case "message.delta":
+      if (event.previewId || event.before)
+        return placeSavedBlock(session, "assistant", event);
       return patchStreaming(session, "assistant", event.text, true);
     case "message.completed":
+      if (event.live) return session;
       return finishRole(session, "assistant");
     case "image.generated":
       if (!("path" in event)) return session;
       return appendImage(session, event);
     case "reasoning.delta":
+      if (event.before) return placeSavedBlock(session, "reasoning", event);
       return patchStreaming(session, "reasoning", event.text, true);
     case "reasoning.completed":
       return finishRole(session, "reasoning");
@@ -102,6 +108,7 @@ export function applyHarnessEvent(
         paths: event.paths,
         streaming: true,
         agentModel: event.agentModel,
+        startedAt: event.startedAt,
         ...(event.background ? { background: true } : {}),
       });
     case "tool.updated":
@@ -115,9 +122,12 @@ export function applyHarnessEvent(
         paths: event.paths,
         streaming: event.status !== "completed" && event.status !== "failed",
         agentModel: event.agentModel,
+        durationMs: event.durationMs,
       });
     case "agent.step":
       return recordAgentStep(session, event);
+    case "agent.running":
+      return markAgentRunning(session, event);
     case "approval.requested":
       return attachApproval(session, event);
     case "approval.resolved": {
@@ -130,6 +140,10 @@ export function applyHarnessEvent(
                 decided: event.decision,
                 ...(event.scope ? { scope: event.scope } : {}),
               },
+              // Fork (L-559): waiting for the user is not running time.
+              ...(event.decision === "allow" && block.tool?.startedAt
+                ? { tool: { ...block.tool, startedAt: Date.now() } }
+                : {}),
             }
           : block,
       );
@@ -178,6 +192,15 @@ export function applyHarnessEvent(
     case "context.stale":
       return session.context ? { ...session, context: { ...session.context, stale: true } } : session;
     case "context":
+      // Fork (L-561): a size on its own is not a new measurement of the level.
+      if (event.used == null) {
+        if (!session.context || session.context.window === event.window)
+          return session;
+        return {
+          ...session,
+          context: mergeContextUsage(session.context, { window: event.window }),
+        };
+      }
       return {
         ...session,
         context: mergeContextUsage(session.context, {
@@ -627,6 +650,7 @@ type UserTurnExtra = {
   ciContext?: string;
   internal?: boolean;
   hari?: boolean;
+  visuals?: Block["visuals"];
   intent?: Block["intent"];
   appRequestId?: string;
   sakhaSessionCompletion?: Block["sakhaSessionCompletion"];
@@ -639,6 +663,7 @@ function userTurnFields(extra?: UserTurnExtra) {
     ...(extra?.ciContext ? { ciContext: extra.ciContext } : {}),
     ...(extra?.internal ? { internal: true } : {}),
     ...(extra?.hari ? { hari: true } : {}),
+    ...(extra?.visuals ? { visuals: extra.visuals } : {}),
     ...(extra?.intent ? { intent: extra.intent } : {}),
     ...(extra?.appRequestId ? { appRequestId: extra.appRequestId } : {}),
     ...(extra?.sakhaSessionCompletion
@@ -1035,6 +1060,74 @@ function appendBlock(session: Session, block: Block): Session {
 }
 
 /** Only ordinary status rows leave an open prose stream intact. */
+type DeltaEvent = Extract<
+  HarnessEvent,
+  { type: "message.delta" | "reasoning.delta" }
+>;
+
+/** A delta that joins the open stream, so a run of them can be applied at once. */
+function isPlainDelta(event: HarnessEvent): event is DeltaEvent {
+  if (event.type === "message.delta") return !event.previewId && !event.before;
+  return event.type === "reasoning.delta" && !event.before;
+}
+
+/** Fork (L-554): shows the reply so far in its own block, or removes that block. */
+function setLiveText(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "message.preview" }>,
+): Session {
+  const { previewId: id, text } = event;
+  const streaming = !event.done;
+  const index = session.blocks.findIndex((block) => block.id === id);
+  if (!text)
+    return index < 0
+      ? session
+      : { ...session, blocks: session.blocks.filter((block) => block.id !== id) };
+  if (index < 0)
+    return appendBlock(session, { id, role: "assistant", text, streaming });
+  const current = session.blocks[index];
+  if (current.text === text && current.streaming === streaming) return session;
+  const blocks = session.blocks.slice();
+  blocks[index] = { ...current, text, streaming };
+  return { ...session, blocks };
+}
+
+/**
+ * Fork (L-554): a whole block the provider saved after the chat had already
+ * moved on. It takes over its live copy, or goes above the live rows it came
+ * before; if neither is there any more, it joins the end as usual.
+ */
+function placeSavedBlock(
+  session: Session,
+  role: "assistant" | "reasoning",
+  event: { text: string; previewId?: string; before?: string },
+): Session {
+  if (!event.text) return session;
+  const live = event.previewId
+    ? session.blocks.findIndex((block) => block.id === event.previewId)
+    : -1;
+  if (live >= 0) {
+    const blocks = session.blocks.slice();
+    blocks[live] = { ...blocks[live], text: event.text, streaming: false };
+    return { ...session, blocks };
+  }
+  const at = event.before
+    ? session.blocks.findIndex(
+        (block) =>
+          block.id === event.before || block.tool?.callId === event.before,
+      )
+    : -1;
+  if (at < 0) return patchStreaming(session, role, event.text, true);
+  const blocks = session.blocks.slice();
+  blocks.splice(at, 0, {
+    id: crypto.randomUUID(),
+    role,
+    text: event.text,
+    streaming: false,
+  });
+  return { ...session, blocks };
+}
+
 function patchStreaming(
   session: Session,
   role: "assistant" | "reasoning",
@@ -1195,6 +1288,8 @@ function upsertTool(
     streaming: boolean;
     agentModel?: string;
     background?: boolean;
+    startedAt?: number;
+    durationMs?: number;
   },
 ): Session {
   const index = findToolIndex(session, patch);
@@ -1224,6 +1319,7 @@ function upsertTool(
         ...(preview ? { preview } : {}),
         ...(patch.paths ? { paths: patch.paths } : {}),
         ...(patch.background ? { background: true } : {}),
+        ...toolTimes(patch),
       },
     });
   }
@@ -1245,6 +1341,11 @@ function upsertTool(
   const status = patch.status ?? prev.tool?.status;
   const paths = patch.paths ?? prev.tool?.paths;
   const agentName = prev.agentRun?.steps.length ? prev.agentRun.name : label;
+  // The first start stands: the saved copy of a call can repeat it later.
+  const times = toolTimes({
+    startedAt: prev.tool?.startedAt ?? patch.startedAt,
+    durationMs: patch.durationMs ?? prev.tool?.durationMs,
+  });
   if (
     prev.text === label &&
     prev.streaming === patch.streaming &&
@@ -1253,6 +1354,8 @@ function upsertTool(
     prev.tool?.status === status &&
     prev.tool?.detail === detail &&
     prev.tool?.paths === paths &&
+    prev.tool?.startedAt === times.startedAt &&
+    prev.tool?.durationMs === times.durationMs &&
     (!patch.agentModel || prev.agentRun?.model === patch.agentModel) &&
     (!prev.agentRun || prev.agentRun.name === agentName) &&
     samePreview(prev.tool?.preview, preview)
@@ -1284,9 +1387,19 @@ function upsertTool(
       ...(preview ? { preview } : {}),
       ...(paths ? { paths } : {}),
       ...(prev.tool?.background ? { background: true } : {}),
+      ...times,
     },
   };
   return { ...session, blocks };
+}
+
+type ToolTimes = { startedAt?: number; durationMs?: number };
+
+function toolTimes({ startedAt, durationMs }: ToolTimes): ToolTimes {
+  return {
+    ...(startedAt != null ? { startedAt } : {}),
+    ...(durationMs != null ? { durationMs } : {}),
+  };
 }
 
 const MAX_TOOL_DETAIL_CHARS = 8_000;
@@ -1372,6 +1485,7 @@ function recordAgentStep(
     ...(event.status ? { status: event.status } : {}),
     ...(detail ? { detail } : {}),
     ...(event.preview ? { preview: event.preview } : {}),
+    ...toolTimes(event),
   };
 
   const at = run?.steps.findIndex((entry) => entry.id === event.stepId) ?? -1;
@@ -1406,6 +1520,7 @@ function recordAgentStep(
       ? { agentType: event.agentType ?? run?.agentType }
       : {}),
     steps,
+    ...(run?.running ? { running: true } : {}),
   };
   if (run && sameAgentRun(run, next)) return session;
   const blocks = session.blocks.slice();
@@ -1413,8 +1528,66 @@ function recordAgentStep(
   return { ...session, blocks };
 }
 
+/**
+ * Fork (L-489, L-560): an event about work that belongs to the chat, not to one
+ * turn. A newer (even failed) send must not drop it.
+ */
+export function outlivesTurn(event: HarnessEvent): boolean {
+  return (
+    event.type === "background.updated" ||
+    event.type === "agent.running" ||
+    (event.type === "agent.step" && event.detached === true)
+  );
+}
+
+/**
+ * Fork (L-560): a subagent started or stopped working. Its call may have
+ * returned long before, so when it stops, the time since the call began is the
+ * run's real length.
+ */
+function markAgentRunning(
+  session: Session,
+  event: Extract<HarnessEvent, { type: "agent.running" }>,
+): Session {
+  const index = session.blocks.findIndex(
+    (block) => block.tool?.callId === event.callId,
+  );
+  if (index < 0) return session;
+  const prev = session.blocks[index];
+  if ((prev.agentRun?.running === true) === event.running) return session;
+  const { running: _was, ...run } = prev.agentRun ?? {
+    name: prev.tool?.title || prev.text || "Subagent",
+    steps: [],
+  };
+  const startedAt = prev.tool?.startedAt;
+  const blocks = session.blocks.slice();
+  blocks[index] = event.running
+    ? { ...prev, agentRun: { ...run, running: true } }
+    : {
+        ...prev,
+        agentRun: {
+          ...run,
+          // A step it was stopped in never reports its end.
+          steps: run.steps.map((step) => {
+            if (step.status !== "in_progress") return step;
+            const { status: _open, ...rest } = step;
+            return rest;
+          }),
+        },
+        ...(prev.tool && startedAt != null && prev.tool.durationMs == null
+          ? { tool: { ...prev.tool, durationMs: Date.now() - startedAt } }
+          : {}),
+      };
+  return { ...session, blocks };
+}
+
 function sameAgentRun(a: AgentRunMeta, b: AgentRunMeta): boolean {
-  if (a.name !== b.name || a.agentType !== b.agentType || a.model !== b.model)
+  if (
+    a.name !== b.name ||
+    a.agentType !== b.agentType ||
+    a.model !== b.model ||
+    a.running !== b.running
+  )
     return false;
   if (a.steps.length !== b.steps.length) return false;
   return a.steps.every((step, index) => sameAgentStep(step, b.steps[index]));
@@ -1428,6 +1601,8 @@ function sameAgentStep(a: AgentStep, b: AgentStep): boolean {
     a.toolKind === b.toolKind &&
     a.status === b.status &&
     a.detail === b.detail &&
+    a.startedAt === b.startedAt &&
+    a.durationMs === b.durationMs &&
     samePreview(a.preview, b.preview)
   );
 }

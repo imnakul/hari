@@ -1,28 +1,48 @@
 import { useEffect, useRef, useState } from "react";
-import { BlurView } from "expo-blur";
-import { Modal, Platform, Pressable, StyleSheet, View } from "react-native";
+import { Modal, Pressable, StyleSheet, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
 import { SAKHAS_ENABLED } from "@/features/connection/selection";
-import { BackdropWindow, useBackdrop } from "@/features/wallpaper/Backdrop";
 import { MenuRow, type MenuAction } from "@/ui/ChoiceMenu";
+import { SHEET_DIM } from "@/ui/GlassSheet";
 import type { IconName } from "@/ui/Icon";
-import { themedStyles, useColors, useLook, useScheme, withAlpha } from "@/ui/theme";
+import { SheetGlass } from "@/ui/SheetGlass";
+import { themedStyles, useColors } from "@/ui/theme";
 
-export type MoreDestination = "sakhas" | "/tasks" | "/notes" | "/notifications" | "/settings";
+export type MoreDestination =
+  | "sakhas"
+  | "/tasks"
+  | "/notes"
+  | "/notifications"
+  | "/schedules"
+  | "/resources"
+  | "/learn"
+  | "/settings";
 
 export const MORE_ITEMS: { label: string; icon: IconName; to: MoreDestination }[] = [
   ...(SAKHAS_ENABLED ? [{ label: "Sakhas", icon: "sparkle" as const, to: "sakhas" as const }] : []),
   { label: "Tasks", icon: "tasks", to: "/tasks" },
   { label: "Notes", icon: "note", to: "/notes" },
+  // Fork (Hari, L-579).
+  { label: "Resources", icon: "resources", to: "/resources" },
   { label: "Notifications", icon: "notifications", to: "/notifications" },
+  // Fork (Hari, L-494).
+  { label: "Scheduled", icon: "clock", to: "/schedules" },
+  // Fork (Hari, L-565).
+  { label: "Learn", icon: "learn", to: "/learn" },
   { label: "Settings", icon: "settings", to: "/settings" },
 ];
 
 // As DropUpMenu's (L-299).
 const OPEN = { duration: 220, easing: Easing.out(Easing.cubic) };
 const CLOSE = { duration: 160, easing: Easing.in(Easing.cubic) };
+/**
+ * Fork (Hari, L-509): the wallpaper under the menu is softened at least this
+ * much: at the app's own setting, a small menu read as a hole in the page
+ * rather than glass.
+ */
+const MENU_BLUR = 24;
 
 /**
  * Fork (Hari, L-476): the More tab's menu, grown up out of the tab at the
@@ -34,6 +54,9 @@ const CLOSE = { duration: 160, easing: Easing.in(Easing.cubic) };
  * L-235) the softened wallpaper behind it under the glass card colour, so the
  * list below doesn't show through; on iOS a real blur. Solid without a
  * wallpaper, as the composer is.
+ *
+ * Fork (Hari, L-509): as the bottom sheets are, through `SheetGlass`, the
+ * wallpaper softened more, and the screen behind dimmed while it is open.
  */
 export function MoreMenu({
   open,
@@ -52,11 +75,6 @@ export function MoreMenu({
   const styles = useStyles();
   const colors = useColors();
   const reduceMotion = useReducedMotion();
-  const scheme = useScheme();
-  const backdrop = useBackdrop(false);
-  const glassLook = useLook().glass !== null;
-  const wallpaperGlass = Platform.OS === "android" && glassLook && backdrop !== null;
-  const iosBlur = Platform.OS === "ios";
   const [mounted, setMounted] = useState(open);
   const progress = useSharedValue(0);
   const chosen = useRef<MoreDestination | null>(null);
@@ -88,6 +106,7 @@ export function MoreMenu({
     const p = progress.get();
     return { opacity: p, transform: [{ translateY: (1 - p) * 10 }, { scale: 0.86 + 0.14 * p }] };
   });
+  const dimStyle = useAnimatedStyle(() => ({ opacity: progress.get() }));
 
   const actions: MenuAction[] = MORE_ITEMS.map((item) => ({
     label: item.label,
@@ -107,31 +126,19 @@ export function MoreMenu({
       navigationBarTranslucent
       onRequestClose={onClose}
     >
-      <Pressable accessibilityLabel="Close menu" onPress={onClose} style={StyleSheet.absoluteFill} />
+      <Animated.View style={[StyleSheet.absoluteFill, styles.dim, dimStyle]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close menu"
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
       <Animated.View
         accessibilityViewIsModal
-        style={[
-          styles.menu,
-          { bottom, right, borderColor: colors.stroke },
-          (wallpaperGlass || iosBlur) && styles.clear,
-          menuStyle,
-        ]}
+        style={[styles.menu, { bottom, right, borderColor: colors.stroke }, menuStyle]}
       >
-        {wallpaperGlass && backdrop ? (
-          <>
-            <BackdropWindow layer={backdrop} right={right} bottom={bottom} />
-            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: colors.listCard }]} />
-          </>
-        ) : null}
-        {iosBlur ? (
-          <>
-            <BlurView intensity={40} tint={scheme} style={StyleSheet.absoluteFill} />
-            <View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(colors.surface, 0.5) }]}
-            />
-          </>
-        ) : null}
+        <SheetGlass right={right} bottom={bottom} blur={MENU_BLUR} />
         {actions.map((action, row) => (
           <View key={action.label}>
             {row > 0 ? <View style={styles.divider} /> : null}
@@ -150,7 +157,6 @@ const useStyles = themedStyles((colors) => ({
     transformOrigin: "bottom right",
     borderRadius: 22,
     borderWidth: StyleSheet.hairlineWidth,
-    backgroundColor: colors.sheet,
     overflow: "hidden",
     elevation: 12,
     shadowColor: "#000",
@@ -158,6 +164,6 @@ const useStyles = themedStyles((colors) => ({
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 6 },
   },
-  clear: { backgroundColor: "transparent" },
+  dim: { backgroundColor: SHEET_DIM },
   divider: { height: StyleSheet.hairlineWidth, marginLeft: 52, backgroundColor: colors.stroke },
 }));

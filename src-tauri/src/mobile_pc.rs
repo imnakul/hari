@@ -592,8 +592,9 @@ fn power(action: &str) -> Result<Value, String> {
 
 /// Fork (L-288): turns the monitor off, then notes the last input at that
 /// moment, so stats can tell the phone the monitor is still off until someone
-/// touches the mouse or keyboard (or the phone turns it on).
-fn monitor_off_marked() -> Result<(), String> {
+/// touches the mouse or keyboard (or the phone turns it on). Also used after a
+/// wake for a scheduled prompt (L-494).
+pub(crate) fn monitor_off_marked() -> Result<(), String> {
     native::monitor_off()?;
     std::thread::sleep(Duration::from_millis(300));
     if let Some(tick) = native::last_input_tick() {
@@ -1462,8 +1463,10 @@ mod native {
             (width as u32, height as u32, pixels)
         };
         let rgb: Vec<u8> = pixels
-            .chunks_exact(4)
-            .flat_map(|bgra| [bgra[2], bgra[1], bgra[0]])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[blue, green, red, _]| [red, green, blue])
             .collect();
         let file = std::fs::File::create(path).map_err(|e| format!("Couldn't save it: {e}"))?;
         let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
@@ -1655,6 +1658,7 @@ mod native {
 }
 
 /// The broadcast address of `ip`'s network (`prefix` bits of network part).
+#[cfg_attr(not(windows), allow(dead_code))]
 fn broadcast_address(ip: [u8; 4], prefix: u8) -> Option<String> {
     if prefix > 32 {
         return None;

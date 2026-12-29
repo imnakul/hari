@@ -15,6 +15,7 @@ import {
   shortcutTokens,
 } from "../../quick-composer/model/quickComposerShortcut";
 import { readFlag, writeFlag } from "./storageFlags";
+import { loadResourceSettings } from "../../resources/model/resourceSettings";
 import type { HarnessId } from "../../sessions/model/session";
 import { DEFAULT_PROVIDER_ACCOUNT_ID } from "../../providers/model/providerAccounts";
 
@@ -36,6 +37,7 @@ export type SettingsSectionId =
   | "worktrees"
   | "archive"
   | "storage"
+  | "resources"
   | "migration"
   | "experimentation";
 
@@ -71,9 +73,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     group: "app",
     label: "Connections",
     description:
-      "Run agents on your other machines, and pair your phone with this desktop.",
+      "Run agents on your other machines, pair your phone with this desktop, and keep both the same online.",
     keywords:
-      "ssh remote host machine server environment always on mobile phone iphone qr pair router",
+      "ssh remote host machine server environment always on mobile phone iphone qr pair router convex sync cloud",
   },
   {
     id: "appearance",
@@ -177,6 +179,16 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "storage attachments images screenshots pasted files disk space delete clean up gallery",
   },
   {
+    // Fork (L-529 to L-531): the Resources library's folder, backup and shortcut.
+    id: "resources",
+    group: "workspace",
+    label: "Resources",
+    description:
+      "Where your Resources library lives, its backup to a private GitHub repository, and the shortcut that saves the clipboard from any app.",
+    keywords:
+      "resources library collection bookmarks inspiration github backup sync push git clipboard shortcut folder",
+  },
+  {
     id: "worktrees",
     group: "workspace",
     label: "Worktrees",
@@ -228,10 +240,23 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "mobile phone iphone qr pair code router device",
   },
   {
+    id: "online-sync",
+    section: "connections",
+    label: "Online sync",
+    keywords:
+      "convex cloud online copy backup encrypted recovery code phone qr learn resources sync",
+  },
+  {
     id: "aside-link",
     section: "connections",
     label: "Aside browser",
     keywords: "aside ask browser side panel hari models port",
+  },
+  {
+    id: "webhooks",
+    section: "connections",
+    label: "Webhooks",
+    keywords: "github tunnel cloudflare cloudflared pull request build notify instant port",
   },
   {
     id: "remote-machines",
@@ -300,6 +325,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "general",
     label: "Notes",
     keywords: "notebook markdown rail scratchpad",
+  },
+  {
+    id: "learn",
+    section: "general",
+    label: "Learn",
+    keywords: "practice flashcards interview questions design product terminology terms feedback training",
   },
   {
     id: "activity-tracker",
@@ -630,6 +661,36 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "url web page card image title description hover always off rich style compact wide large",
   },
   {
+    id: "image-previews",
+    section: "chat",
+    label: "Image previews",
+    keywords: "picture photo screenshot thumbnail show in chat replies hover always off table",
+  },
+  {
+    id: "auto-checks",
+    section: "chat",
+    label: "Collect things to check",
+    keywords: "to check test steps checklist tasks panel composer notes replies",
+  },
+  {
+    id: "auto-follow",
+    section: "chat",
+    label: "Follow pull requests and releases",
+    keywords: "github pr build actions release watch status alert panel composer",
+  },
+  {
+    id: "visual-answers",
+    section: "chat",
+    label: "Visual answers",
+    keywords: "visuals cards tables charts openui auto on off new chats default",
+  },
+  {
+    id: "visual-cost",
+    section: "chat",
+    label: "Visuals cost",
+    keywords: "visual answers tokens price spend usage extra percent track over time",
+  },
+  {
     id: "terminal-links",
     section: "chat",
     label: "Web links",
@@ -702,6 +763,114 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "chat",
     label: "Improve prompt instructions",
     keywords: "improve prompt rewrite instructions style reset default",
+  },
+  {
+    id: "resources-folder",
+    section: "resources",
+    label: "Resources folder",
+    keywords: "resources library folder location path",
+  },
+  {
+    id: "resources-sync",
+    section: "resources",
+    label: "Backup to GitHub",
+    keywords: "resources github git backup sync push repository private",
+  },
+  {
+    id: "resources-repo",
+    section: "resources",
+    label: "GitHub repository for Resources",
+    keywords: "resources github repository remote url private backup",
+  },
+  {
+    id: "resources-push-times",
+    section: "resources",
+    label: "Push times",
+    keywords: "resources push schedule times daily sync",
+  },
+  {
+    id: "resources-capture",
+    section: "resources",
+    label: "Save from any app",
+    keywords: "resources clipboard shortcut hotkey ctrl alt l capture save",
+  },
+  {
+    id: "resources-extension",
+    section: "resources",
+    label: "Chrome extension",
+    keywords: "resources chrome browser extension save to hari right click pair code load unpacked",
+  },
+  {
+    id: "resources-videos",
+    section: "resources",
+    label: "Save videos",
+    keywords: "resources video download youtube vimeo instagram tiktok yt-dlp ffmpeg quality transcript offline",
+  },
+  {
+    id: "resources-analysis",
+    section: "resources",
+    label: "AI analysis",
+    keywords: "resources ai analysis analyse summary index indexing schedule idle model provider",
+  },
+  {
+    id: "resources-analysis-when",
+    section: "resources",
+    label: "When AI analysis runs",
+    keywords: "resources analysis schedule times idle quiet automatic background",
+  },
+  {
+    id: "resources-analysis-new",
+    section: "resources",
+    label: "Analyse new items",
+    keywords: "resources analysis new items automatic save",
+  },
+  {
+    id: "resources-analysis-provider",
+    section: "resources",
+    label: "AI analysis provider and model",
+    keywords: "resources analysis provider model harness claude codex",
+  },
+  {
+    id: "resources-analysis-types",
+    section: "resources",
+    label: "Item types to analyse",
+    keywords: "resources analysis types kinds filter",
+  },
+  {
+    id: "prompt-reframe-instructions",
+    section: "chat",
+    label: "Reframe instructions",
+    keywords: "reframe expert words terms vocabulary pstack instructions reset",
+  },
+  {
+    id: "prompt-sharpen-instructions",
+    section: "chat",
+    label: "Sharpen instructions",
+    keywords: "sharpen deeper professional pstack instructions reset",
+  },
+  {
+    id: "prompt-autocomplete",
+    section: "chat",
+    label: "Autocomplete",
+    keywords: "autocomplete ghost text suggestions tab complete typing history",
+  },
+  {
+    id: "prompt-reply-suggestions",
+    section: "chat",
+    label: "Suggested replies",
+    keywords: "suggested replies auto suggestions next message chips reply options go with your picks",
+  },
+  {
+    id: "prompt-reply-suggestions-model",
+    section: "chat",
+    label: "Suggested replies model",
+    keywords: "suggested replies auto suggestions model ai helper provider",
+  },
+  {
+    id: "prompt-reply-suggestions-effort",
+    section: "chat",
+    label: "Suggestions effort",
+    keywords: "suggested replies suggestions effort reasoning thinking extra high xhigh low",
   },
   {
     id: "prompt-improve-learn",
@@ -1390,6 +1559,33 @@ export function subscribeNotesEnabled(onStoreChange: () => void) {
     window.removeEventListener(NOTES_ENABLED_CHANGE_EVENT, onStoreChange);
 }
 
+const LEARN_ENABLED_KEY = "hari.learnEnabled";
+
+/** Fork (L-565): Learn is off until someone turns it on. */
+export const LEARN_ENABLED_DEFAULT = false;
+
+/** Fired on `window` when the Learn setting flips. */
+export const LEARN_ENABLED_CHANGE_EVENT = "hari:learn-enabled-change";
+
+export function loadLearnEnabled(): boolean {
+  return readFlag(LEARN_ENABLED_KEY) ?? LEARN_ENABLED_DEFAULT;
+}
+
+export function saveLearnEnabled(value: boolean): void {
+  writeFlag(LEARN_ENABLED_KEY, value);
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<boolean>(LEARN_ENABLED_CHANGE_EVENT, { detail: value }),
+  );
+}
+
+export function subscribeLearnEnabled(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(LEARN_ENABLED_CHANGE_EVENT, onStoreChange);
+  return () =>
+    window.removeEventListener(LEARN_ENABLED_CHANGE_EVENT, onStoreChange);
+}
+
 const SAKHAS_ENABLED_KEY = "hari.sakhasEnabled";
 
 export const SAKHAS_ENABLED_DEFAULT = true;
@@ -1509,6 +1705,14 @@ export function saveShareBarShortcut(value: string): void {
     // private mode / quota
   }
 }
+
+/**
+ * Fork (L-536): Save to Resources from any app. Its chord and on/off live in
+ * the Resources settings; Keybindings shows and edits them.
+ */
+export const RESOURCES_CAPTURE_COMMAND = "App: Save to Resources";
+/** Fork (L-536): opens the Resources picker in the focused composer. */
+export const RESOURCES_ATTACH_COMMAND = "Composer: Attach Resource";
 
 const LIVE_AGENTS_ENABLED_KEY = "hari.liveAgentsEnabled";
 
@@ -2298,6 +2502,16 @@ export const KEYBINDINGS: KeybindingRow[] = [
   ...(IS_WIN
     ? [{ command: SHARE_BAR_COMMAND, keys: `${MOD}${ALT}H`, when: "Anywhere" }]
     : []),
+  // Fork (L-536): save the clipboard to Resources (Windows and macOS).
+  ...(IS_MAC || IS_WIN
+    ? [
+        {
+          command: RESOURCES_CAPTURE_COMMAND,
+          keys: `${MOD}${ALT}L`,
+          when: "Anywhere",
+        },
+      ]
+    : []),
   { command: "App: Toggle Sidebar", keys: `${MOD}B`, when: "Always" },
   {
     command: "App: Toggle Session Sidebar",
@@ -2327,6 +2541,23 @@ export const KEYBINDINGS: KeybindingRow[] = [
   {
     command: "Composer: Improve Prompt",
     keys: `${MOD}${ALT}I`,
+    when: "Composer",
+  },
+  // Fork (L-527): Reframe and Sharpen from the ✨ menu.
+  {
+    command: "Composer: Reframe Prompt",
+    keys: `${MOD}${ALT}R`,
+    when: "Composer",
+  },
+  {
+    command: "Composer: Sharpen Prompt",
+    keys: `${MOD}${ALT}S`,
+    when: "Composer",
+  },
+  // Fork (L-536): the Resources picker, like the paperclip menu's entry.
+  {
+    command: RESOURCES_ATTACH_COMMAND,
+    keys: `${MOD}${ALT}E`,
     when: "Composer",
   },
   { command: "View: Reload", keys: `${MOD}${SHIFT}R`, when: "Always" },
@@ -2505,7 +2736,9 @@ function shortcutOwners(): Map<string, string> {
         ? [loadQuickComposerShortcut()]
         : row.command === SHARE_BAR_COMMAND
           ? [loadShareBarShortcut()]
-          : defaultShortcutsFor(row.command);
+          : row.command === RESOURCES_CAPTURE_COMMAND
+            ? [loadResourceSettings().captureShortcut]
+            : defaultShortcutsFor(row.command);
     for (const chord of chords) owners.set(chord, row.command);
   }
   for (const [command, override] of Object.entries(loadKeybindingOverrides())) {
@@ -2691,6 +2924,15 @@ export function currentKeybindings(): KeybindingRow[] {
         ...row,
         keys: loadShareBarEnabled()
           ? quickComposerShortcutLabel(loadShareBarShortcut())
+          : "Disabled",
+      };
+    }
+    if (row.command === RESOURCES_CAPTURE_COMMAND) {
+      const capture = loadResourceSettings();
+      return {
+        ...row,
+        keys: capture.captureEnabled
+          ? quickComposerShortcutLabel(capture.captureShortcut)
           : "Disabled",
       };
     }

@@ -3,6 +3,7 @@ import VolumeOffIcon from "@hugeicons/core-free-icons/VolumeOffIcon";
 import ViewOffSlashIcon from "@hugeicons/core-free-icons/ViewOffSlashIcon";
 import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import Bookmark02Icon from "@hugeicons/core-free-icons/Bookmark02Icon";
+import BookOpen01Icon from "@hugeicons/core-free-icons/BookOpen01Icon";
 import BluetoothIcon from "@hugeicons/core-free-icons/BluetoothIcon";
 import MicOff01Icon from "@hugeicons/core-free-icons/MicOff01Icon";
 import Camera02Icon from "@hugeicons/core-free-icons/Camera02Icon";
@@ -79,6 +80,16 @@ import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon";
 import UnfoldMoreIcon from "@hugeicons/core-free-icons/UnfoldMoreIcon";
 import ViewIcon from "@hugeicons/core-free-icons/ViewIcon";
 import Wrench01Icon from "@hugeicons/core-free-icons/Wrench01Icon";
+import BulbIcon from "@hugeicons/core-free-icons/BulbIcon";
+import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
+import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
+import LibraryIcon from "@hugeicons/core-free-icons/LibraryIcon";
+import MagicWand01Icon from "@hugeicons/core-free-icons/MagicWand01Icon";
+import PackageIcon from "@hugeicons/core-free-icons/PackageIcon";
+import Plug01Icon from "@hugeicons/core-free-icons/Plug01Icon";
+import QuoteDownIcon from "@hugeicons/core-free-icons/QuoteDownIcon";
+import TextFontIcon from "@hugeicons/core-free-icons/TextFontIcon";
+import Video01Icon from "@hugeicons/core-free-icons/Video01Icon";
 import Attachment01Icon from "@hugeicons/core-free-icons/Attachment01Icon";
 import ClipboardIcon from "@hugeicons/core-free-icons/ClipboardIcon";
 import ComputerPhoneSyncIcon from "@hugeicons/core-free-icons/ComputerPhoneSyncIcon";
@@ -170,6 +181,8 @@ const icons = {
   // Fork (Hari, L-290..L-295): Share pins and saves; Control audio, media, Bluetooth, camera.
   pin: PinIcon,
   bookmark: Bookmark02Icon,
+  // Fork (Hari, L-565).
+  learn: BookOpen01Icon,
   bluetooth: BluetoothIcon,
   micOn: Mic01Icon,
   micOff: MicOff01Icon,
@@ -193,6 +206,17 @@ const icons = {
   timer: Timer02Icon,
   // Fork (Hari, L-479): hide a project from Recent.
   hide: ViewOffSlashIcon,
+  // Fork (Hari, L-579): Resources and its item types, as on the desktop.
+  resources: LibraryIcon,
+  website: GlobeIcon,
+  product: PackageIcon,
+  repo: GithubIcon,
+  video: Video01Icon,
+  motion: MagicWand01Icon,
+  mcp: Plug01Icon,
+  idea: BulbIcon,
+  term: TextFontIcon,
+  quote: QuoteDownIcon,
 };
 
 export type IconName = keyof typeof icons;

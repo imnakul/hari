@@ -1,4 +1,4 @@
-//! Fork (Hari, L-489): one-time import of the data that builds released under
+//! Fork (Hari, L-592): one-time import of the data that builds released under
 //! the app's former name wrote, so an existing install keeps its chats,
 //! projects, Sakhas, settings and accounts after the move to Hari.
 //!
@@ -45,6 +45,12 @@ const KEYRING_CLICKUP: (&str, &str, &str) = (
 /// Keyring service of the phone-link identity; its account names the
 /// `mobile-access.json` path in the app data folder.
 const KEYRING_MOBILE: (&str, &str) = ("com.monocode.mobile", "com.nakulsrivastava.hari.mobile");
+/// Keyring services whose account is the app id: the code that unlocks
+/// online sync (Learn, Resources), and the webhook secrets.
+const KEYRING_BY_ID: [(&str, &str); 2] = [
+    ("com.monocode.learn", "com.nakulsrivastava.hari.learn"),
+    ("com.monocode.webhooks", "com.nakulsrivastava.hari.webhooks"),
+];
 /// Aside's models.json keys that builds before L-283 wrote.
 const LEGACY_ASIDE_PREFIX: &str = "monocode-";
 /// Written to Hari's app data folder once the import has run.
@@ -240,6 +246,16 @@ fn is_font(prefix: &str, title: bool) -> bool {
     title && FONT_IDENTS.iter().any(|w| prefix.ends_with(w))
 }
 
+/// A project's label that is just its folder's name: the folder keeps it.
+fn is_folder_label(key: &str, value: &Value) -> bool {
+    let Some(label) = value.as_str() else {
+        return false;
+    };
+    key.rsplit(['/', '\\'])
+        .find(|part| !part.is_empty() && *part != key)
+        .is_some_and(|folder| folder.eq_ignore_ascii_case(label))
+}
+
 /// True for a value that is one name or id, not text or a path.
 fn is_token(text: &str) -> bool {
     !text.is_empty()
@@ -356,6 +372,10 @@ impl Context {
                 let mut changed = false;
                 let mut next = serde_json::Map::new();
                 for (key, item) in map {
+                    if is_folder_label(&key, &item) {
+                        next.entry(key).or_insert(item);
+                        continue;
+                    }
                     let key = if is_token(&key) {
                         match rename(&key) {
                             Cow::Owned(renamed) => {
@@ -457,6 +477,9 @@ pub fn run(identifier: &str) {
         }
     }
     copy_keyring(&data_base.join(&legacy_identifier), &data_dir, &mut ctx);
+    for (from, to) in KEYRING_BY_ID {
+        copy_secret((from, &legacy_identifier), (to, identifier), &mut ctx);
+    }
     let marker = serde_json::json!({
         "version": 1,
         "from": pairs.iter().map(|(from, _)| from.to_string_lossy()).collect::<Vec<_>>(),
@@ -876,6 +899,57 @@ mod tests {
         assert_eq!(value["kind"], "sakha");
         assert_eq!(value["cwd"], "/home/me/mono-clone");
         assert_eq!(value["note"], "hi Mono");
+    }
+
+    #[test]
+    fn knows_every_keyring_service_named_after_the_app() {
+        for (from, to) in KEYRING_BY_ID {
+            assert_eq!(rename(from), to);
+        }
+        assert!(include_str!("cloud_sync/mod.rs").contains(KEYRING_BY_ID[0].1));
+        assert!(include_str!("webhooks.rs").contains(KEYRING_BY_ID[1].1));
+    }
+
+    #[test]
+    fn a_label_that_is_the_folder_name_stays() {
+        let ctx = context();
+        assert_eq!(ctx.string(r#"{"e:/dev/mono-clone":"mono-clone"}"#), None);
+        assert_eq!(
+            ctx.string(r#"{"e:/dev/other":"mono-clone"}"#).unwrap(),
+            r#"{"e:/dev/other":"sakha-clone"}"#
+        );
+    }
+
+    #[test]
+    fn carries_the_settings_copy_over() {
+        let root = std::env::temp_dir().join(format!("hari-legacy-{}", uuid::Uuid::new_v4()));
+        let from = root.join("com.monocode.desktop");
+        let to = root.join("com.nakulsrivastava.hari.desktop");
+        fs::create_dir_all(&from).unwrap();
+        let old = serde_json::json!({
+            "version": 1,
+            "savedAt": "2026-12-29T00:00:00.000Z",
+            "entries": {
+                "monocode.recentProjects": r#"[{"path":"E:\\Dev\\mono-clone"}]"#,
+                "monocode:tab-group:labels": r#"{"e:/dev/mono-clone":"mono-clone"}"#,
+                "monocode.monosEnabled": "true"
+            }
+        });
+        fs::write(from.join("settings-backup.json"), old.to_string()).unwrap();
+        let mut ctx = Context::default();
+        ctx.add_move(&from, &to);
+        copy_tree(&from, &to, &mut ctx).unwrap();
+        let text = fs::read_to_string(to.join("settings-backup.json")).unwrap();
+        let new: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            new["entries"],
+            serde_json::json!({
+                "hari.recentProjects": r#"[{"path":"E:\\Dev\\mono-clone"}]"#,
+                "hari:tab-group:labels": r#"{"e:/dev/mono-clone":"mono-clone"}"#,
+                "hari.sakhasEnabled": "true"
+            })
+        );
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

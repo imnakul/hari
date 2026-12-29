@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { isLegacyToken, renameLegacyName, renameLegacyValue } from "./legacyNames";
 import { importLegacyStorage, LEGACY_STORAGE_MARKER, type LegacyStorage } from "./importLegacyStorage";
@@ -87,6 +88,16 @@ function fakeStorage(entries: Record<string, string>): LegacyStorage & { data: M
   };
 }
 
+describe("project labels", () => {
+  it("keeps a label that is the folder's own name", () => {
+    const own = '{"e:/dev/mono-clone":"mono-clone"}';
+    expect(renameLegacyValue(own)).toBe(own);
+    expect(renameLegacyValue('{"e:/dev/other":"mono-clone"}')).toBe(
+      '{"e:/dev/other":"sakha-clone"}',
+    );
+  });
+});
+
 describe("importLegacyStorage", () => {
   it("moves entries to their new keys once and keeps entries already moved", () => {
     const storage = fakeStorage({
@@ -107,5 +118,12 @@ describe("importLegacyStorage", () => {
     storage.setItem("monocode:late", "x");
     expect(importLegacyStorage(storage)).toBe(0);
     expect(storage.getItem("monocode:late")).toBe("x");
+  });
+});
+
+describe("start-up order", () => {
+  it("renames the storage before the settings copy is checked", () => {
+    const imports = readFileSync("src/boot.ts", "utf8").match(/^import .*$/gm);
+    expect(imports?.[0]).toBe('import "./platform/legacy/importLegacyStorage";');
   });
 });

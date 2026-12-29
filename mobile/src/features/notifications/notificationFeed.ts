@@ -10,10 +10,15 @@ import { useSyncExternalStore } from "react";
 
 export const FEED_KINDS = [
   "finished",
+  "failed",
   "approval",
   "question",
   "automationSucceeded",
   "automationFailed",
+  "scheduleSent",
+  "scheduleFailed",
+  "followUpdate",
+  "followFailed",
 ] as const;
 export type FeedKind = (typeof FEED_KINDS)[number];
 
@@ -146,10 +151,15 @@ export function parseFeed(value: unknown): { available: boolean; items: FeedItem
 
 const ACTION: Record<FeedKind, string> = {
   finished: "Finished",
+  failed: "Failed",
   approval: "Needs approval",
   question: "Asks a question",
   automationSucceeded: "Automation done",
   automationFailed: "Automation failed",
+  scheduleSent: "Scheduled prompt sent",
+  scheduleFailed: "Scheduled prompt failed",
+  followUpdate: "Pull request or build",
+  followFailed: "Pull request or build needs you",
 };
 
 /**

@@ -76,8 +76,10 @@ function productionDispatch(): (
       shellPath, sendBranchTurn, turnGen, gen, flushHarnessEvents, sessionsRef,
       getSession, setSessions, sendTurn, prepared, acceptEditedResend,
       sakhaRotation, sakha, sakhaFirstTurn, sakhaForSession,
-      activityAsk = false, whiteboardSheet = null, tasksMode = false, visualMode = false } = bindings;
+      activityAsk = false, whiteboardSheet = null, tasksMode = false, visualMode = "off",
+      visualContextReceipt = () => null, visualContextDue = () => null } = bindings;
     let measureSakhaBaseline = false;
+    let visualTurn = null;
     return (async () => { ${section} })();
   `,
     {

@@ -9,13 +9,18 @@ mod attachment_storage;
 mod automations;
 mod azure_devops;
 mod background_work;
+mod browser_link;
+// Only Windows uses all of this module; the rest compiles it for its tests.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod browser_servers;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod browser_view;
 mod chat_background;
 mod checkpoint;
 mod claude_folder_trust;
 mod claude_interactive;
 mod clickup;
+mod cloud_sync;
 mod codex_sakha_store;
 mod command_code;
 mod command_code_usage;
@@ -26,6 +31,7 @@ mod debug_inspector;
 mod devin_config;
 mod devin_usage;
 mod external_editor;
+mod follow;
 mod fs;
 mod git_admission;
 mod gitlab;
@@ -36,6 +42,8 @@ mod interactive_delivery;
 mod jira;
 mod jsonc;
 mod legacy_import;
+// Fork (L-565): the Learn page's records.
+mod learn;
 mod linear;
 mod link_preview;
 #[cfg(target_os = "macos")]
@@ -85,10 +93,17 @@ mod rate_limits;
 mod reminders;
 mod remote;
 mod remote_ssh;
+// Fork (L-529 to L-532): the Resources library (files, git sync, capture).
+mod resource_cloud;
+mod resource_library;
+mod resource_phone;
+mod resource_preview;
+mod resource_video;
 mod resources;
 #[cfg(target_os = "macos")]
 mod sakha_chat;
 mod sakha_transcript;
+mod scheduled_prompts;
 mod screen_dim;
 mod search;
 mod session_board;
@@ -96,6 +111,7 @@ mod session_import;
 mod session_metadata;
 mod session_panel;
 mod session_store;
+mod settings_backup;
 #[cfg(target_os = "windows")]
 mod share_bar;
 mod skills;
@@ -108,6 +124,9 @@ mod tool_detail;
 mod trackpad_zoom;
 #[cfg(target_os = "windows")]
 mod tray;
+// Only Windows uses all of this module; the rest compiles it for its tests.
+mod webhooks;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod webview_recovery;
 mod window;
 mod window_transfer;
@@ -203,7 +222,7 @@ fn windows_home_from_parts(
 }
 
 #[cfg(windows)]
-const WINDOWS_BACKGROUND_CREATION_FLAGS: u32 = 0x0800_0000; // CREATE_NO_WINDOW
+pub(crate) const WINDOWS_BACKGROUND_CREATION_FLAGS: u32 = 0x0800_0000; // CREATE_NO_WINDOW
 
 #[cfg(all(test, windows))]
 mod background_command_tests {
@@ -399,7 +418,7 @@ pub fn run() {
     macos::register_spellcheck_default();
     #[cfg(windows)]
     windows::initialize().expect("Failed to initialize Windows process safety");
-    // Fork (Hari, L-489): before any window exists, so the WebView profile
+    // Fork (Hari, L-592): before any window exists, so the WebView profile
     // (localStorage) is imported with the rest.
     legacy_import::run(&context.config().identifier);
     let builder = tauri::Builder::default();
@@ -440,6 +459,7 @@ pub fn run() {
             artifacts::serve_html(ctx.app_handle(), &request)
         })
         .manage(harness::HarnessHost::new())
+        .manage(std::sync::Arc::new(skills::install::InstallHost::default()))
         .manage(pty::PtyHost::new())
         .manage(claude_interactive::InteractiveHost::default())
         .manage(process_stats::ProcessStats::default())
@@ -464,6 +484,8 @@ pub fn run() {
                 eprintln!("hari: phone apps: {error}");
             }
             mobile_access::init(app.handle())?;
+            // Fork (Hari, L-578): the user's own online copy, when it is on.
+            cloud_sync::init(app.handle());
             // Fork (L-468): after the phone link, so its signal reaches Hari.
             idle_hibernate::init(app.handle());
             // Fork (Hari, L-303): started by "Share with Hari" with the app
@@ -476,7 +498,10 @@ pub fn run() {
                 mobile_share::share_from_explorer(app.handle(), paths);
             }
             aside_link::init(app.handle())?;
+            browser_link::init(app.handle())?;
+            webhooks::init(app.handle())?;
             reminders::init(app.handle());
+            scheduled_prompts::init(app.handle());
             checkpoint::init(app.handle())?;
             activity::init(app.handle());
             menu::install(app.handle())?;
@@ -551,6 +576,22 @@ pub fn run() {
             aside_link::aside_link_resume,
             aside_link::aside_link_attachment,
             aside_link::aside_link_open_app,
+            browser_link::browser_link_status,
+            browser_link::browser_link_configure,
+            browser_link::browser_link_pair_code,
+            browser_link::browser_link_unpair,
+            browser_link::browser_link_attach,
+            browser_link::browser_link_detach,
+            browser_link::browser_link_reply,
+            browser_link::browser_link_install_extension,
+            browser_link::browser_link_open_extensions_page,
+            follow::follow_status,
+            follow::follow_candidates,
+            webhooks::webhooks_status,
+            webhooks::webhooks_configure,
+            webhooks::webhooks_test,
+            webhooks::webhooks_add_repo,
+            webhooks::webhooks_remove_repo,
             mobile_access::mobile_status,
             mobile_access::mobile_configure,
             mobile_access::mobile_invite,
@@ -626,6 +667,10 @@ pub fn run() {
             session_panel::session_panel_get,
             session_panel::session_panel_save,
             reminders::reminder_list,
+            scheduled_prompts::scheduled_prompt_list,
+            scheduled_prompts::scheduled_prompt_save,
+            scheduled_prompts::scheduled_prompt_delete,
+            scheduled_prompts::scheduled_prompts_ready,
             reminders::reminder_set,
             reminders::reminder_clear,
             reminders::reminder_configure,
@@ -735,6 +780,7 @@ pub fn run() {
             jira::jira_issue_thread,
             jira::jira_issue_comment,
             link_preview::fetch_link_preview,
+            link_preview::fetch_web_page,
             fs::git_branches,
             fs::git_checkout,
             fs::git_create_branch,
@@ -791,10 +837,19 @@ pub fn run() {
             skills::manage::skills_disabled_list,
             skills::manage::list_skill_copies,
             skills::manage::skills_sync,
+            skills::manage::skills_push_one,
+            skills::manage::skill_places,
+            skills::manage::skill_provider_set,
+            skills::manage::skill_delete_plan,
+            skills::manage::skill_delete,
+            skills::manage::skill_copy_to_library,
             skills::manage::skills_duplicates,
             skills::manage::skill_keep,
-            skills::manage::skill_steps_get,
-            skills::manage::skill_steps_set,
+            skills::manage::skill_types_get,
+            skills::manage::skill_types_set,
+            skills::install::skills_install,
+            skills::install::skills_install_cancel,
+            skills::install::skills_install_preview,
             search::search_project,
             search::cancel_project_search,
             cursor_store::cursor_tool_calls,
@@ -808,14 +863,13 @@ pub fn run() {
             harness::claude_mcp_list,
             mcp::mcp_discover,
             mcp::library::mcp_copy_to,
-            mcp::library::mcp_set_project_enabled,
-            mcp::library::mcp_project_off_list,
             mcp::library::mcp_probe,
             mcp::library::mcp_probe_cancel,
             mcp::library::mcp_probe_cached,
             mcp::library::mcp_server_config,
-            mcp::library::mcp_presets_get,
-            mcp::library::mcp_presets_set,
+            mcp::global::mcp_remove,
+            mcp::global::mcp_sync_accounts,
+            mcp::global::mcp_add_everywhere,
             attachment_storage::attachment_storage_scan,
             attachment_storage::attachment_storage_delete,
             mcp::controls::mcp_set_enabled,
@@ -870,6 +924,7 @@ pub fn run() {
             claude_interactive::claude_interactive_attachments,
             process_stats::process_monitor_stats,
             process_stop::process_stop_tool,
+            process_stop::claude_interactive_stop_background,
             pty::pty_replay,
             pty::pty_write,
             pty::pty_resize,
@@ -899,6 +954,8 @@ pub fn run() {
             session_store::session_take_in_flight,
             session_store::workspace_set_snapshot,
             session_store::workspace_get_snapshot,
+            settings_backup::settings_backup_load,
+            settings_backup::settings_backup_save,
             session_import::scan_external_sessions,
             session_import::read_external_transcript,
             provider_sessions::provider_sessions_list,
@@ -915,6 +972,17 @@ pub fn run() {
             debug_inspector::debug_inspector_session_identity,
             provider_sessions::provider_cloud_save,
             provider_sessions::provider_cloud_list,
+            learn::learn_list,
+            learn::learn_put,
+            learn::learn_delete,
+            learn::learn_folder,
+            learn::learn_jobs,
+            cloud_sync::cloud_sync_status,
+            cloud_sync::cloud_sync_connect,
+            cloud_sync::cloud_sync_set_space,
+            cloud_sync::cloud_sync_code,
+            cloud_sync::cloud_sync_run,
+            cloud_sync::cloud_sync_disconnect,
             notes::notes_list,
             notes::notes_get,
             notes::notes_upsert,
@@ -986,6 +1054,28 @@ pub fn run() {
             quick_composer::quick_composer_set_enabled,
             #[cfg(target_os = "windows")]
             share_bar::share_bar_set_enabled,
+            resource_library::resources_init,
+            resource_library::resources_list,
+            resource_library::resources_write,
+            resource_library::resources_delete,
+            resource_library::resources_import_file,
+            resource_library::resources_write_file,
+            resource_library::resources_remove_file,
+            resource_library::resources_download_image,
+            resource_video::resources_video_tools,
+            resource_video::resources_video_set_up,
+            resource_video::resources_video_remove_tools,
+            resource_video::resources_video_save,
+            resource_video::resources_video_stop,
+            resource_library::clipboard_text,
+            resource_library::resources_git_status,
+            resource_library::resources_git_set_remote,
+            resource_library::resources_git_commit,
+            resource_library::resources_git_push,
+            resource_library::resources_remote_is_public,
+            resource_library::resources_github_repo,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            resource_library::capture::resources_capture_set_enabled,
             #[cfg(target_os = "windows")]
             share_bar::share_bar_hide,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -1139,6 +1229,7 @@ pub fn run() {
 }
 
 fn reap_harness_children(handle: &tauri::AppHandle) {
+    resource_video::stop_all();
     if let Some(host) = handle.try_state::<harness::HarnessHost>() {
         host.kill_all();
     }

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   interactivePromptMatches,
   interactivePromptNearlyMatches,
+  interactivePromptRewritten,
+  withoutControlChars,
 } from "./claudeInteractivePrompt";
 
 const wrap = (text: string, id = "faa9"): string =>
@@ -163,5 +165,39 @@ describe("near-match after a repaste (L-187)", () => {
     expect(interactivePromptNearlyMatches("?!", "?!?!")).toBe(false);
     expect(interactivePromptNearlyMatches("C", "")).toBe(false);
     expect(interactivePromptNearlyMatches("C", "CC")).toBe(true);
+  });
+});
+
+describe("pasted control characters (L-489)", () => {
+  it("drops a raw error code byte and keeps tabs and line breaks", () => {
+    const pasted = "Caused by: Error code \x05: database is locked\n\tat x\x1b";
+    expect(withoutControlChars(pasted)).toBe(
+      "Caused by: Error code : database is locked\n\tat x",
+    );
+  });
+});
+
+describe("a prompt Claude rewrote while it was pasted (L-584)", () => {
+  const shot = "C:\\Users\\me\\Pictures\\Screenshot 1.png";
+  it.each([
+    [`also, remove those 4 ${shot} "${shot}"`, "a[Image #1] [Image #2] lso, remove those 4  "],
+    [`check '/home/me/a.jpeg' and /tmp/b.webp please`, "check [Image #1] and [Image #2] please"],
+    [shot, "[Image #1]"],
+    ["fix the\u2060 login", "fix the login"],
+    [`fix ${shot}`, 'f<pasted_content id="a1">\nix [Image #1]\n</pasted_content id="a1">'],
+    [`fix ${shot}`, "ffix [Image #1]"],
+    // A quoted path Claude left as text.
+    [`fix "${shot}"`, `fix "${shot}"`],
+  ])("accepts %j as %j", (sent, got) => {
+    expect(interactivePromptRewritten(sent, got)).toBe(true);
+  });
+  it.each([
+    [`fix ${shot}`, "fix something else [Image #1]"],
+    ["also, remove those 4", "also, remove those"],
+    [shot, ""],
+    ["fix the login", undefined],
+    ["/compact", "/compact"],
+  ])("rejects %j as %j", (sent, got) => {
+    expect(interactivePromptRewritten(sent, got)).toBe(false);
   });
 });

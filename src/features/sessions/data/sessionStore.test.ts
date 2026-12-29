@@ -1,3 +1,4 @@
+import { dismissUnsent, markNotSent } from "../model/unsentMessage";
 import {
   appendUser,
   applyHarnessEvents,
@@ -438,6 +439,20 @@ describe("persisting a subagent's trail", () => {
     ];
     return sanitizeSessionForPersist(session)?.blocks[0].agentRun;
   };
+
+  it("keeps step times but not that it was running (L-559, L-560)", () => {
+    const step = {
+      id: "s1",
+      kind: "tool" as const,
+      text: "Read a.ts",
+      startedAt: 5,
+      durationMs: 1200,
+    };
+    expect(withRun({ name: "Review", running: true, steps: [step] })).toEqual({
+      name: "Review",
+      steps: [step],
+    });
+  });
 
   it("keeps the run so a reopened session can still be inspected", () => {
     expect(
@@ -1300,4 +1315,18 @@ it("saves the exact CI context alongside the compact user message", () => {
     text: "Fix 1 failed CI check for acme/web PR #42.",
     ciContext: context,
   });
+});
+it("keeps an unsent message ready to resend after a restart (L-584)", () => {
+  const session = markNotSent(appendUser(newSession("claude", "/tmp/project"), "Go", []), {
+    reason: "Claude's prompt never showed the message.",
+    resend: {
+      text: "/operator Go",
+      noteCard: { id: "n", slug: "note", title: "Note", body: "Body" },
+    },
+  });
+  const saved = JSON.parse(JSON.stringify(sanitizeSessionForPersist(session)));
+  expect(saved.blocks[0].notSent).toEqual(session.blocks[0].notSent);
+  expect(persistFingerprint(dismissUnsent(session, session.blocks[0].id))).not.toBe(
+    persistFingerprint(session),
+  );
 });

@@ -3,6 +3,7 @@ import {
   CheckCircle,
   Copy,
   FilePlusCorner,
+  Library,
   MessageSquarePlus,
   Quote,
   SmartPhone,
@@ -10,6 +11,7 @@ import {
 import { copyText } from "../../../platform/tauri/clipboard";
 import { requestSavePrompt } from "../../prompts/model/savedPrompts";
 import { sendTextToShare } from "../../mobile/model/sendToShare";
+import { quickSave } from "../../resources/model/resourceQuickSave";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Popover } from "../../../shared/ui/Popover";
 import { type TranscriptSelection } from "../model/transcriptSelection";
@@ -21,6 +23,8 @@ type Props = {
   onAddToTask?: (text: string, blockId?: string) => void | Promise<void>;
   /** Saves the selected text as a bookmark in the Session overview (L-192). */
   onBookmark?: (text: string, blockId?: string) => void | Promise<void>;
+  /** "Add to chat" reads "Add to prompt" where the text goes into a draft (L-539). */
+  addToChatLabel?: string;
   onDismiss: () => void;
 };
 
@@ -30,6 +34,7 @@ export function TranscriptSelectionMenu({
   onAddToNotes,
   onAddToTask,
   onBookmark,
+  addToChatLabel = "Add to chat",
   onDismiss,
 }: Props) {
   const onDismissRef = useRef(onDismiss);
@@ -74,7 +79,7 @@ export function TranscriptSelectionMenu({
         </SelectionAction>
         {onAddToChat ? (
           <SelectionAction
-            label="Add to chat"
+            label={addToChatLabel}
             onSelect={() => onAddToChat(selection.text)}
             onDismiss={onDismiss}
           >
@@ -120,6 +125,14 @@ export function TranscriptSelectionMenu({
           onDismiss={onDismiss}
         >
           <Quote aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
+        </SelectionAction>
+        {/* Fork (L-530): keep the selection in the Resources library. */}
+        <SelectionAction
+          label="Add to Resources"
+          onSelect={() => void quickSave({ kind: "text", text: selection.text }, "chat")}
+          onDismiss={onDismiss}
+        >
+          <Library aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
         </SelectionAction>
         <SelectionAction
           label="Send to phone"

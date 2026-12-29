@@ -57,7 +57,7 @@ See [the migration record](monocode2harimigration.md#5-your-data-the-one-time-im
 
 The list below groups everything Hari has. Each `L-` number is a row in
 [`docs/LOCAL-FEATURES.md`](docs/LOCAL-FEATURES.md), which records how it works, its tests and its
-history (L-01 to L-491).
+history (L-01 to L-594).
 
 ### Agents and providers
 

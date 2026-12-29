@@ -1419,7 +1419,8 @@ html.has-chat-background.chat-background-effect-ready.chat-background-gradient-b
   }
 
   .user-message-row:hover .user-message-actions,
-  .user-message-row:focus-within .user-message-actions {
+  .user-message-row:focus-within .user-message-actions,
+  .user-message-actions[data-pinned] {
     opacity: 1;
   }
 }
@@ -2598,28 +2599,66 @@ input,
 }
 
 /* Fork (L-401): Copy section on a hovered heading, Copy list on a hovered list.
-   The row is placed in the hovered element, which is positioned only while it
-   holds the row. */
-.agent-markdown [data-hover-actions-host] {
+   L-550: the row sits in the reply root (positioned only while it holds the
+   row), slides in from the end edge, and the hovered element's text fades out
+   under it with a mask, so buttons never cover readable text. The script sets
+   --hover-actions-width (row + gap) and --hover-actions-band (faded height). */
+@property --hover-actions-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.agent-markdown[data-hover-actions-root] {
   position: relative;
 }
 
-.agent-markdown .markdown-hover-actions {
+.agent-markdown > .markdown-hover-actions {
   position: absolute;
   z-index: 2;
-  inset-inline-end: 0;
-  top: 0;
-  animation: markdown-hover-actions-in 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  animation: markdown-hover-actions-in 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.agent-markdown [data-hover-actions-host="section"] > .markdown-hover-actions {
-  top: 50%;
-  transform: translateY(-50%);
+.agent-markdown [data-hover-actions-host] {
+  --hover-actions-fade: var(--hover-actions-width, 0px);
+  --hover-actions-edge: linear-gradient(
+    to left,
+    transparent var(--hover-actions-fade),
+    #000 calc(var(--hover-actions-fade) + min(var(--hover-actions-fade), 32px))
+  );
+  -webkit-mask-image: var(--hover-actions-edge), linear-gradient(#000, #000);
+  mask-image: var(--hover-actions-edge), linear-gradient(#000, #000);
+  -webkit-mask-size:
+    100% var(--hover-actions-band, 100%),
+    100% calc(100% - var(--hover-actions-band, 100%));
+  mask-size:
+    100% var(--hover-actions-band, 100%),
+    100% calc(100% - var(--hover-actions-band, 100%));
+  -webkit-mask-position: top, bottom;
+  mask-position: top, bottom;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  animation: markdown-hover-actions-fade 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.agent-markdown [data-hover-actions-host$="-rtl"] {
+  --hover-actions-edge: linear-gradient(
+    to right,
+    transparent var(--hover-actions-fade),
+    #000 calc(var(--hover-actions-fade) + min(var(--hover-actions-fade), 32px))
+  );
 }
 
 @keyframes markdown-hover-actions-in {
   from {
     opacity: 0;
+    translate: 12px 0;
+  }
+}
+
+@keyframes markdown-hover-actions-fade {
+  from {
+    --hover-actions-fade: 0px;
   }
 }
 
@@ -2650,7 +2689,8 @@ input,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-markdown .markdown-hover-actions {
+  .agent-markdown .markdown-hover-actions,
+  .agent-markdown [data-hover-actions-host] {
     animation: none;
   }
   .agent-markdown [data-block-copied]::after {
@@ -2685,6 +2725,28 @@ input,
 .agent-markdown li > [data-streamdown="unordered-list"] {
   padding-left: 0;
   padding-inline-start: 1.5rem;
+}
+
+/* Fork (L-573): an option has a box where its bullet was, beside its "A.". */
+.agent-markdown li:has(> .reply-option),
+.agent-markdown li.reply-reason {
+  list-style: none;
+  margin-inline-start: -1.5rem;
+}
+
+.agent-markdown .reply-option [data-option-letter] {
+  font-weight: 600;
+}
+
+.agent-markdown .reply-option-lines {
+  list-style: none;
+}
+
+/* Fork (L-574): a task list shows its box, not a bullet as well. */
+.agent-markdown li:has(> .reply-check),
+.agent-markdown li:has(> p > .reply-check) {
+  list-style: none;
+  margin-inline-start: -1.5rem;
 }
 
 .inbox-comment-md.agent-markdown blockquote {
@@ -4959,6 +5021,29 @@ html.theme-light .btw-burst {
   top: clamp(2.5rem, 18%, 12rem);
 }
 
+/* Fork (L-518): Centre chat in the window. SessionPane sets the shift on the
+   chat column; `translate` (not `transform`) so it never fights an element's
+   own transform animation. */
+.chat-centre {
+  translate: var(--chat-centre-shift, 0px) 0;
+  transition: translate 160ms ease-out;
+}
+/* The prompt marks stand just right of the centred column (half of max-w-4xl,
+   plus 2.5rem for the marks), never past their usual place at the pane's edge.
+   Without the experiment the huge fallback keeps them at that edge. */
+.prompt-outline-rail {
+  translate: calc(
+      1rem - max(1rem, 50cqw - 30.5rem - var(--chat-centre-shift, 1000rem))
+    ) -50%;
+  transition: translate 160ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .prompt-outline-rail,
+  .chat-centre {
+    transition: none;
+  }
+}
+
 /* Match the composer box it morphs out of. */
 .btw-sheet-glass {
   border: 1px solid color-mix(in srgb, var(--color-content) 10%, transparent);
@@ -5148,6 +5233,28 @@ html.theme-light .dialog-scrim-composer {
 
 html.theme-light .modal-surface-composer {
   background: color-mix(in srgb, var(--color-background-base) 82%, transparent);
+}
+
+/* Fork (L-526): the Share panel’s glass for a dialog — the blur does the
+   work and the fill is a whisper, so the wallpaper still reads through it
+   instead of the dialog looking black. */
+.modal-surface-panel {
+  background: color-mix(in srgb, var(--color-content) 4%, transparent);
+}
+
+html.theme-light .modal-surface-panel {
+  background: color-mix(in srgb, var(--color-background-base) 72%, transparent);
+}
+
+/* Fork (L-546): the Resource modal keeps the panel's blur but adds a tint, so
+   its text stays readable when a white picture sits behind it. A flat fill:
+   no extra layer or image to draw. */
+.modal-surface-panel-tint {
+  background: color-mix(in srgb, var(--color-background-base) 58%, transparent);
+}
+
+html.theme-light .modal-surface-panel-tint {
+  background: color-mix(in srgb, var(--color-background-base) 80%, transparent);
 }
 
 html.layout-inset.theme-light .dialog-scrim {
@@ -5390,4 +5497,33 @@ html.fx-accentHover [data-live-agent-card]:not([aria-current="true"]):hover {
 @media (prefers-reduced-motion: reduce) {
   html[class*="fx-"] .app-shell::after, [data-composer-box]::after, [data-composer]::after { animation: none !important; }
   .fx-cursor-light { display: none; }
+}
+
+/* Fork (L-498): placeholder lines on the Reframe / Sharpen progress card. A
+   soft accent light sweeps across them; still bars with reduced motion. */
+.prompt-mode-skeleton {
+  display: block;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-content) 6%, transparent) 0%,
+    color-mix(in srgb, var(--user-accent-color, var(--color-accent)) 28%, transparent) 50%,
+    color-mix(in srgb, var(--color-content) 6%, transparent) 100%
+  );
+  background-size: 200% 100%;
+  animation: prompt-mode-sweep 1.6s linear infinite;
+}
+
+@keyframes prompt-mode-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-mode-skeleton {
+    animation: none;
+  }
 }

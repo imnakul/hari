@@ -2,8 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings";
+import { CloudSyncSettings } from "../../cloud-sync/ui/CloudSyncSettings";
 import { MobileSettings } from "../../mobile/ui/MobileSettings";
 import { AsideLinkSettings } from "../../aside-link/ui/AsideLinkSettings";
+import { autoChecks } from "../../checks/model/checkItems";
+import { autoFollow } from "../../following/model/followStore";
+import { WebhooksSettings } from "../../webhooks/ui/WebhooksSettings";
 import {
   useActivePaneStyle,
   useInactivePaneDim,
@@ -12,12 +16,25 @@ import { useSessionOverviewReturn } from "../../sessions/ui/useSessionMetadata";
 import {
   DEFAULT_NOTES_INSTRUCTIONS,
   SESSION_AI_EFFORTS,
+  SESSION_AI_EFFORT_LABEL,
   loadSessionMetadataAi,
   saveSessionMetadataAi,
   subscribeSessionMetadataAi,
   type SessionMetadataAiSettings,
 } from "../../sessions/model/sessionMetadataAi";
 import { DEFAULT_IMPROVE_INSTRUCTIONS } from "../../prompt-improve/model/promptImprove";
+import { ResourcesSettings } from "../../resources/ui/ResourcesSettings";
+import { applyCaptureShortcut } from "../../resources/ui/useResourceCapture";
+import {
+  DEFAULT_CAPTURE_SHORTCUT,
+  updateResourceSettings,
+  useResourceSettings,
+} from "../../resources/model/resourceSettings";
+import {
+  DEFAULT_MODE_INSTRUCTIONS,
+  PROMPT_MODE_META,
+  type LessonMode,
+} from "../../prompt-improve/model/promptModes";
 import {
   clearPromptMemory,
   loadPromptImproveSettings,
@@ -30,7 +47,10 @@ import {
   subscribePromptMemory,
   type PromptImproveSettings,
 } from "../../prompt-improve/model/promptImproveStore";
-import { improveShortcutLabel } from "../../prompt-improve/ui/usePromptImprove";
+import {
+  improveShortcutLabel,
+  promptModeShortcutLabel,
+} from "../../prompt-improve/ui/usePromptImprove";
 import { ask } from "@tauri-apps/plugin-dialog";
 import {
   ArrowDownCircle,
@@ -85,6 +105,9 @@ import {
 } from "../../../shared/ui/ColorPickerPopover";
 import { Popover } from "../../../shared/ui/Popover";
 import { SegmentedSwitch } from "../../../shared/ui/SegmentedSwitch";
+import { saveVisualDefault, useVisualDefault } from "../../visual/model/visualAnswers";
+import { VisualCost } from "../../visual/ui/VisualCost";
+import { VisualModeSwitch } from "../../visual/ui/VisualModeSwitch";
 import { glassMaskUrl } from "../../../app/shell/GlassField";
 import {
   GLASS_POINT_LABELS,
@@ -453,6 +476,7 @@ import {
   useLinkCardStyle,
   useLinkPreviewMode,
 } from "../model/linkPreviewSettings";
+import { saveImagePreviewMode, useImagePreviewMode } from "../model/imagePreviewSettings";
 import {
   saveTerminalLinkTarget,
   useTerminalLinkTarget,
@@ -570,6 +594,7 @@ import {
   loadLiveAgentsEnabled,
   loadModelControls,
   loadSessionManagerInSidebar,
+  loadLearnEnabled,
   loadNotesEnabled,
   loadSessionLabels,
   loadSessionMetadataHover,
@@ -613,7 +638,9 @@ import {
   saveLiveAgentsEnabled,
   saveSessionManagerInSidebar,
   saveModelControls,
+  saveLearnEnabled,
   saveNotesEnabled,
+  subscribeLearnEnabled,
   saveAllAccountsUsage,
   saveRemainingQuota,
   saveSakhasEnabled,
@@ -628,6 +655,7 @@ import {
   saveShareBarShortcut,
   SHARE_BAR_COMMAND,
   SHARE_BAR_DEFAULT_SHORTCUT,
+  RESOURCES_CAPTURE_COMMAND,
   subscribeKeybindings,
   type KeybindingOverride,
   saveTabAnimationsEnabled,
@@ -945,7 +973,11 @@ export function SettingsView({
                 <div className="flex flex-col gap-10">
                   <ConnectionsSettings />
                   <MobileSettings />
+                  <div className="border-t border-stroke pt-8">
+                    <CloudSyncSettings />
+                  </div>
                   <AsideLinkSettings />
+                  <WebhooksSettings />
                 </div>
               ) : null}
               {section === "appearance" ? (
@@ -956,7 +988,7 @@ export function SettingsView({
               {section === "keybindings" ? <KeybindingsPage /> : null}
               {section === "sakhas" ? <SakhasPage /> : null}
               {section === "mcp" ? (
-                <McpSettings cwd={cwd} recents={recents} />
+                <McpSettings cwd={cwd} />
               ) : null}
               {section === "providers" ? (
                 <ProvidersPage cwd={cwd} recents={recents} />
@@ -993,6 +1025,7 @@ export function SettingsView({
               {section === "storage" ? (
                 <StorageSettings onOpenSession={onOpenSession} />
               ) : null}
+              {section === "resources" ? <ResourcesSettings /> : null}
               {section === "migration" ? (
                 <MigrationView onImportSessions={onImportSessions} />
               ) : null}
@@ -1321,6 +1354,11 @@ function GeneralPage({
   const [notificationPermission, setNotificationPermission] =
     useState<NotificationPermission>(cachedNotificationPermission);
   const [notesEnabled, setNotesEnabled] = useState(loadNotesEnabled);
+  const learnEnabled = useSyncExternalStore(
+    subscribeLearnEnabled,
+    loadLearnEnabled,
+    () => false,
+  );
   const trackerEnabled = useTrackerEnabled();
   const aiNotesEnabled = useAiNotesEnabled();
   const [sessionLabels, setSessionLabels] = useState(loadSessionLabels);
@@ -1574,6 +1612,13 @@ function GeneralPage({
           <Toggle label="Notes" on={notesEnabled} onChange={onNotesEnabled} />
         </Row>
         <Row
+          id="learn"
+          label="Learn"
+          description="Practise design, product and technical words with questions and flashcards, and get feedback from Claude, Codex or Antigravity. Your answers are saved on this computer."
+        >
+          <Toggle label="Learn" on={learnEnabled} onChange={saveLearnEnabled} />
+        </Row>
+        <Row
           id="activity-tracker"
           label="Activity tracker"
           description="Logs every prompt and finished agent turn on this machine and shows your day in Activity on the project rail: agent time per project, plus app, website, idle and meeting time when ActivityWatch is running. Turn this off to stop all tracking and hide Activity."
@@ -1793,6 +1838,10 @@ function ChatPage() {
   const pacedReveal = usePacedReveal();
   const codeWrap = useCodeWrap();
   const linkPreviewMode = useLinkPreviewMode();
+  const imagePreviewMode = useImagePreviewMode();
+  const autoChecksChoice = autoChecks.use();
+  const autoFollowChoice = autoFollow.use();
+  const visualDefault = useVisualDefault();
   const linkCardStyle = useLinkCardStyle();
   const terminalLinkTarget = useTerminalLinkTarget();
   const [transcriptLayout, setTranscriptLayout] =
@@ -1973,6 +2022,21 @@ function ChatPage() {
         >
           <Toggle label="Wrap code" on={codeWrap} onChange={saveCodeWrap} />
         </Row>
+        {/* Fork (L-575, L-576). */}
+        <Row
+          id="visual-answers"
+          label="Visual answers"
+          description="What new chats start with. Auto lets the agent add a small card, table or chart when it is quicker to read than text; On asks for them more often. You can change it in each chat."
+        >
+          <VisualModeSwitch mode={visualDefault} onChange={saveVisualDefault} />
+        </Row>
+        <Row
+          id="visual-cost"
+          label="Visuals cost"
+          description="An estimate of what visuals added in chats where they are Auto or On, including the instructions each chat gets once. It doesn't subtract the text a visual replaced. On a subscription nothing is billed per reply; read it as usage."
+        >
+          <VisualCost />
+        </Row>
         <Row
           id="link-previews"
           label="Link previews"
@@ -2008,6 +2072,44 @@ function ChatPage() {
             />
           </Row>
         ) : null}
+        <Row
+          id="image-previews"
+          label="Image previews"
+          description="Preview image files that replies name. On hover shows a thumbnail when you point at the name; Always shows the image itself once the reply finishes, in tables too, with its name under it. A long list shows the first six and a button for the rest."
+        >
+          <Segmented
+            label="Image previews"
+            value={imagePreviewMode}
+            options={[
+              { value: "off", label: "Off" },
+              { value: "hover", label: "On hover" },
+              { value: "always", label: "Always" },
+            ]}
+            onChange={saveImagePreviewMode}
+          />
+        </Row>
+        <Row
+          id="auto-checks"
+          label="Collect things to check"
+          description="When a reply ends with steps for you to test, they go to To check in the panel beside the Browser button. This reads the finished reply on this computer; it uses no extra tokens. Your own notes there work either way."
+        >
+          <Toggle
+            label="Collect things to check"
+            on={autoChecksChoice === "on"}
+            onChange={(on) => autoChecks.save(on ? "on" : "off")}
+          />
+        </Row>
+        <Row
+          id="auto-follow"
+          label="Follow pull requests and releases"
+          description="When a chat opens a pull request or pushes a release tag, Hari watches it on GitHub with your gh sign-in and tells you how it ends. No AI is involved. Settings, Connections, Webhooks makes this instant."
+        >
+          <Toggle
+            label="Follow pull requests and releases"
+            on={autoFollowChoice === "on"}
+            onChange={(on) => autoFollow.save(on ? "on" : "off")}
+          />
+        </Row>
         <Row
           id="terminal-links"
           label="Web links"
@@ -2280,7 +2382,7 @@ function SessionMetadataAiGroup() {
             { value: "auto", label: "Automatic" },
             ...SESSION_AI_EFFORTS.map((effort) => ({
               value: effort,
-              label: effort[0]!.toUpperCase() + effort.slice(1),
+              label: SESSION_AI_EFFORT_LABEL[effort],
             })),
           ]}
           onChange={(value) => {
@@ -2347,6 +2449,67 @@ function SessionMetadataAiGroup() {
   );
 }
 
+const MODE_INSTRUCTION_HELP: Record<LessonMode, string> = {
+  reframe:
+    "Teaches the expert words for what your draft describes, then rewrites it with them. With a Claude helper it checks each source on the web; other helpers give search links marked not verified.",
+  sharpen:
+    "Works out how a top professional would do the task, what proves it right, and rewrites the prompt to ask for that deeper version.",
+};
+
+/** Reframe or Sharpen instructions, adapted from pstack (fork, L-527). */
+function ModeInstructions({ mode }: { mode: LessonMode }) {
+  const settings = useSyncExternalStore(
+    subscribePromptImproveSettings,
+    loadPromptImproveSettings,
+  );
+  const fallback = DEFAULT_MODE_INSTRUCTIONS[mode];
+  const value = settings.modeInstructions[mode] || fallback;
+  const isDefault = value.trim() === fallback.trim();
+  const label = `${PROMPT_MODE_META[mode].label} instructions`;
+  const shortcut = promptModeShortcutLabel(mode);
+  const save = (next: string): void =>
+    savePromptImproveSettings({
+      ...loadPromptImproveSettings(),
+      modeInstructions: {
+        ...loadPromptImproveSettings().modeInstructions,
+        [mode]: next.trim() === fallback.trim() ? "" : next,
+      },
+    });
+  return (
+    <div
+      id={settingDomId(`prompt-${mode}-instructions`)}
+      data-setting-id={`prompt-${mode}-instructions`}
+      className="flex flex-col gap-2 px-4 py-3.5"
+    >
+      <div className="flex items-end gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-medium text-content">{label}</div>
+          <p className="mt-1 text-[12px] leading-relaxed text-content/45">
+            {MODE_INSTRUCTION_HELP[mode]} From the ✨ arrow
+            {shortcut ? ` or ${shortcut}` : ""}. Adapted from pstack (MIT).
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={isDefault}
+          onClick={() => save("")}
+          className="shrink-0 text-[12px] text-content/55 hover:text-content disabled:opacity-40 disabled:hover:text-content/55"
+        >
+          Reset to default
+        </button>
+      </div>
+      <textarea
+        aria-label={label}
+        value={value}
+        onChange={(event) => save(event.target.value)}
+        rows={6}
+        spellCheck={false}
+        className="block w-full resize-y rounded-md border border-content/10 bg-content/4 px-2.5 py-2 font-mono text-[12px] leading-relaxed text-content outline-none focus:border-content/25"
+      />
+    </div>
+  );
+}
+
 /** ✨ Improve prompt in the composers (fork, L-252). */
 function PromptImproveGroup() {
   const settings = useSyncExternalStore(
@@ -2410,7 +2573,7 @@ function PromptImproveGroup() {
       <Row
         id="prompt-improve-effort"
         label="Effort"
-        description="Automatic lets the provider decide. Low is fastest; providers without an effort setting ignore it."
+        description="Automatic lets the provider decide. Low is fastest; providers without an effort setting ignore it, and Extra high only applies where the model offers it."
       >
         <Segmented
           label="Improve prompt effort"
@@ -2419,7 +2582,7 @@ function PromptImproveGroup() {
             { value: "auto", label: "Automatic" },
             ...SESSION_AI_EFFORTS.map((effort) => ({
               value: effort,
-              label: effort[0]!.toUpperCase() + effort.slice(1),
+              label: SESSION_AI_EFFORT_LABEL[effort],
             })),
           ]}
           onChange={(value) => {
@@ -2471,6 +2634,89 @@ function PromptImproveGroup() {
           className="block w-full resize-y rounded-md border border-content/10 bg-content/4 px-2.5 py-2 font-mono text-[12px] leading-relaxed text-content outline-none focus:border-content/25"
         />
       </div>
+      <ModeInstructions mode="reframe" />
+      <ModeInstructions mode="sharpen" />
+      <Row
+        id="prompt-autocomplete"
+        label="Autocomplete"
+        description="Grey suggestions while you type, from prompts you sent, saved prompts, the project glossary and file names. Tab accepts, Esc hides. Nothing leaves this computer; the last 200 prompts are kept for it and cleared with Clear memory."
+      >
+        <Toggle
+          label="Autocomplete"
+          on={settings.autocomplete}
+          onChange={(autocomplete) => update({ autocomplete })}
+        />
+      </Row>
+      <Row
+        id="prompt-reply-suggestions"
+        label="Suggested replies"
+        description="When an agent reply finishes, the box offers what you might send next: the questions it asked, as option pills, and its yes/no or next steps at once, then 3–4 messages an AI helper writes from your last message and the reply. Click to add (pick several); nothing is sent until Enter. Each finished reply in an open chat costs one short helper call."
+      >
+        <Toggle
+          label="Suggested replies"
+          on={settings.replySuggestions}
+          onChange={(replySuggestions) => update({ replySuggestions })}
+        />
+      </Row>
+      {settings.replySuggestions ? (
+        <Row
+          id="prompt-reply-suggestions-model"
+          label="Suggested replies model"
+          description="A small, fast model is enough. Antigravity and OpenCode start warming up while the reply streams, so their suggestions arrive sooner."
+        >
+          <Segmented
+            label="Suggested replies model"
+            value={settings.replySuggestionsHelper ? "custom" : "same"}
+            options={[
+              { value: "same", label: "Same as Improve prompt" },
+              { value: "custom", label: "Choose a model" },
+            ]}
+            onChange={(value) =>
+              update({
+                replySuggestionsHelper:
+                  value === "custom"
+                    ? (settings.replySuggestionsHelper ?? {
+                        provider: AI_HELPER_PROVIDERS[0],
+                      })
+                    : null,
+              })
+            }
+          />
+        </Row>
+      ) : null}
+      {settings.replySuggestions && settings.replySuggestionsHelper ? (
+        <AiHelperTargetEditor
+          id="prompt-reply-suggestions-target"
+          label="Suggestions model"
+          target={settings.replySuggestionsHelper}
+          onChange={(replySuggestionsHelper) => update({ replySuggestionsHelper })}
+        />
+      ) : null}
+      {settings.replySuggestions ? (
+        <Row
+          id="prompt-reply-suggestions-effort"
+          label="Suggestions effort"
+          description="Low is the default and the fastest; suggestions are short. Automatic lets the provider decide, and Extra high only applies where the model offers it."
+        >
+          <Segmented
+            label="Suggested replies effort"
+            value={settings.replySuggestionsEffort}
+            options={[
+              { value: "auto", label: "Automatic" },
+              ...SESSION_AI_EFFORTS.map((effort) => ({
+                value: effort,
+                label: SESSION_AI_EFFORT_LABEL[effort],
+              })),
+            ]}
+            onChange={(value) => {
+              const effort = SESSION_AI_EFFORTS.find(
+                (candidate) => candidate === value,
+              );
+              update({ replySuggestionsEffort: effort ?? "auto" });
+            }}
+          />
+        </Row>
+      ) : null}
     </Group>
   );
 }
@@ -4183,7 +4429,7 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
         <Row
           id="accent-color"
           label="Accent color"
-          description="Used for the send button, your message bubbles and switches."
+          description="Used across the app: the send button, your message bubbles, switches, selected items, Accent hover, badges and links."
         >
           <AccentColorPicker
             value={appearance.accentColor}
@@ -5170,6 +5416,46 @@ function ShareBarShortcutEditor() {
   );
 }
 
+/**
+ * Fork (L-536): Save to Resources from any app. The chord and its on/off are
+ * the Resources settings; the OS claim comes first, like the Share bar.
+ */
+function ResourcesCaptureShortcutEditor() {
+  const { captureEnabled, captureShortcut } = useResourceSettings();
+  const claim = async (enabled: boolean, next: string) => {
+    const error = await applyCaptureShortcut(enabled, next);
+    if (error) throw new Error(error);
+  };
+  const apply = async (next: string) => {
+    if (!isGlobalShortcut(next))
+      throw new Error("Save to Resources needs Ctrl, Win or Alt as a global hotkey");
+    validateKeybindingShortcut(RESOURCES_CAPTURE_COMMAND, next);
+    if (captureEnabled) await claim(true, next);
+    updateResourceSettings({ captureShortcut: next });
+  };
+  const reset = async () => {
+    validateKeybindingShortcut(RESOURCES_CAPTURE_COMMAND, DEFAULT_CAPTURE_SHORTCUT);
+    await claim(true, DEFAULT_CAPTURE_SHORTCUT);
+    updateResourceSettings({
+      captureEnabled: true,
+      captureShortcut: DEFAULT_CAPTURE_SHORTCUT,
+    });
+  };
+  return (
+    <ShortcutEditor
+      name="Save to Resources"
+      display={captureEnabled ? quickComposerShortcutLabel(captureShortcut) : null}
+      resetVisible={!captureEnabled || captureShortcut !== DEFAULT_CAPTURE_SHORTCUT}
+      onApply={apply}
+      onDisable={async () => {
+        await claim(false, captureShortcut);
+        updateResourceSettings({ captureEnabled: false });
+      }}
+      onReset={reset}
+    />
+  );
+}
+
 function KeybindingShortcutEditor({
   command,
   display,
@@ -5270,6 +5556,8 @@ function KeybindingsPage() {
                 <QuickComposerShortcutEditor />
               ) : row.command === SHARE_BAR_COMMAND ? (
                 <ShareBarShortcutEditor />
+              ) : row.command === RESOURCES_CAPTURE_COMMAND ? (
+                <ResourcesCaptureShortcutEditor />
               ) : (
                 <KeybindingShortcutEditor
                   command={row.command}
@@ -6915,7 +7203,7 @@ function PageHeader({
  * A titled card of related settings. Everything on a page lives in one, so a
  * page reads as a handful of topics instead of one long list of switches.
  */
-function Group({
+export function Group({
   id,
   title,
   description,

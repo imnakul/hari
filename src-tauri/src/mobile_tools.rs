@@ -52,7 +52,14 @@ fn run(app: &AppHandle, method: &str, params: &Value) -> Result<Value, String> {
     match method {
         "tasks.list" => {
             let tasks = tasks_list_blocking(app.state())?;
-            Ok(json!({ "tasks": tasks.iter().map(task_summary).collect::<Vec<_>>() }))
+            // Fork (L-588): "To check" items and own notes have their own list.
+            let shown = tasks.iter().filter(|task| {
+                !task
+                    .tags
+                    .iter()
+                    .any(|tag| tag == "to-check" || tag == "own-note")
+            });
+            Ok(json!({ "tasks": shown.map(task_summary).collect::<Vec<_>>() }))
         }
         // Fork (Hari, L-327): one task with its whole body, for the phone's editor.
         "tasks.read" => {

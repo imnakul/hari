@@ -51,8 +51,8 @@ describe("real VT parser input gate", () => {
     expect(terminal.ready()).toBe(false);
     await terminal.repaint?.();
     expect(mocks.resize.mock.calls).toEqual([
-      ["claude-interactive:long-history", 119, 40],
-      ["claude-interactive:long-history", 120, 40],
+      ["claude-interactive:long-history", 119, 100],
+      ["claude-interactive:long-history", 120, 100],
     ]);
     expect(terminal.ready()).toBe(false);
     await terminal.repaint?.();
@@ -156,6 +156,28 @@ describe("real VT parser input gate", () => {
       expect(await draw("\x1b[2J\x1b[1;1HLoading…")).toBeNull();
     },
   );
+  it("reads a draft whose box starts above the screen (L-584)", async () => {
+    const terminal = await createInteractiveTerminal("tall-draft", vi.fn());
+    cleanup = terminal.dispose;
+    await terminal.resize(120, 12);
+    const border = "─".repeat(120);
+    const rows = Array.from({ length: 9 }, (_, i) => `  line ${i + 20} of the message`);
+    let offset = 0;
+    const draw = async (screen: string): Promise<void> => {
+      const bytes = new TextEncoder().encode(`\x1b[2J\x1b[1;1H${screen}`);
+      mocks.data?.(bytes, offset);
+      offset += bytes.length;
+      await new Promise<void>((resolve) => terminal.term.write("", resolve));
+    };
+    await draw(`${rows.join("\r\n")}\r\n${border}\r\n  auto mode on`);
+    expect(terminal.composer()).toBeNull();
+    expect(terminal.draftTail()).toEqual(rows);
+    // A whole box, or no border at all, is not a topless draft.
+    await draw(`${border}\r\n❯ hi\r\n${border}`);
+    expect(terminal.draftTail()).toBeNull();
+    await draw("Loading…");
+    expect(terminal.draftTail()).toBeNull();
+  });
   it("reads the input box on a captured ConPTY screen", async () => {
     mocks.windows = true;
     const terminal = await createInteractiveTerminal("composer-real", vi.fn());
@@ -384,5 +406,52 @@ describe("real VT parser input gate", () => {
     expect(terminal.ready()).toBe(false);
     await expect(terminal.reclaim()).rejects.toThrow("empty Claude prompt");
     expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+  it("reads Claude's own menu and presses keys without taking the input", async () => {
+    const terminal = await createInteractiveTerminal("menu-test", vi.fn());
+    cleanup = terminal.dispose;
+    let offset = 0;
+    const draw = async (pointer: number): Promise<void> => {
+      const rows = ["Resume from summary", "Resume full session as-is"].map(
+        (label, index) =>
+          `${index === pointer ? "\x1b[36m❯" : " "} ${index + 1}. ${label}\x1b[0m`,
+      );
+      const bytes = new TextEncoder().encode(
+        `\x1b[2J\x1b[HThis session is 5h old.\r\n\r\n${rows.join("\r\n")}\r\n\r\nEnter to confirm · Esc to cancel`,
+      );
+      vi.useRealTimers();
+      mocks.data?.(bytes, offset);
+      offset += bytes.length;
+      await new Promise<void>((resolve) => terminal.term.write("", resolve));
+    };
+    await draw(0);
+    // Not before the screen has settled.
+    expect(terminal.menu()).toBeNull();
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(terminal.menu()).toMatchObject({
+      prompt: "This session is 5h old.",
+      options: [
+        { label: "Resume from summary" },
+        { label: "Resume full session as-is" },
+      ],
+      selected: 0,
+    });
+    await terminal.pressMenuKey("down");
+    await terminal.pressMenuKey("enter");
+    expect(mocks.write).toHaveBeenCalledWith(
+      "claude-interactive:menu-test",
+      "\x1b[B",
+    );
+    expect(mocks.write).toHaveBeenCalledWith(
+      "claude-interactive:menu-test",
+      "\r",
+    );
+    expect(terminal.owner).toBe(false);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    await draw(1);
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(terminal.menu()?.selected).toBe(1);
   });
 });

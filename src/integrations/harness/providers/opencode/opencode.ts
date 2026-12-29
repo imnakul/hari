@@ -112,6 +112,8 @@ type Live = {
   openCodeSessionId: string;
   cwd: string;
   runtimeMode: RuntimeMode;
+  /** Fork (L-583): requests and questions are turned down, never shown. */
+  researchOnly: boolean;
   planning: boolean;
   onEvent: (event: HarnessEvent) => void;
   approvals: Map<number, PendingApproval>;
@@ -378,6 +380,23 @@ export async function cancelOpenCodeTurn(sessionId: string): Promise<void> {
   ]);
 }
 
+/**
+ * Fork (L-517): Settings → MCP switched a server in opencode.json. Tell every
+ * running OpenCode server to connect or disconnect it now; one server shared
+ * by several chats is asked once. New servers read the file when they start.
+ */
+export async function setOpenCodeMcpConnected(
+  name: string,
+  connected: boolean,
+): Promise<{ applied: number; failed: number }> {
+  const clients = new Set([...liveByThread.values()].map((live) => live.client));
+  const results = await Promise.allSettled(
+    [...clients].map((client) => client.setMcpConnected(name, connected)),
+  );
+  const failed = results.filter((result) => result.status === "rejected").length;
+  return { applied: results.length - failed, failed };
+}
+
 export async function stopOpenCodeSession(sessionId: string): Promise<void> {
   cancelledThreads.delete(sessionId);
   const live = liveByThread.get(sessionId);
@@ -445,7 +464,7 @@ async function ensureLive(
     existing.onEvent = input.onEvent;
     if (existing.runtimeMode !== input.runtimeMode) {
       await existing.client.updateSession(existing.openCodeSessionId, {
-        permission: buildOpenCodePermissionRules(input.runtimeMode),
+        permission: buildOpenCodePermissionRules(input.runtimeMode, input.researchOnly),
       });
     }
     existing.runtimeMode = input.runtimeMode;
@@ -534,6 +553,7 @@ async function ensureLive(
       resume: canResume ? resume : undefined,
       fork: input.fork,
       runtimeMode: input.runtimeMode,
+      researchOnly: input.researchOnly,
       cwd: input.cwd,
     });
     if (canResume) {
@@ -551,6 +571,7 @@ async function ensureLive(
       openCodeSessionId: openCodeSession.id,
       cwd: input.cwd,
       runtimeMode: input.runtimeMode,
+      researchOnly: input.researchOnly === true,
       planning: input.intent === "plan",
       onEvent: input.onEvent,
       approvals: new Map(),
@@ -648,10 +669,11 @@ async function resolveSession(
     resume?: Resume;
     fork?: NativeForkRequest;
     runtimeMode: RuntimeMode;
+    researchOnly?: boolean;
     cwd: string;
   },
 ) {
-  const permission = buildOpenCodePermissionRules(input.runtimeMode);
+  const permission = buildOpenCodePermissionRules(input.runtimeMode, input.researchOnly);
   if (!input.resume && input.fork) {
     let forked;
     try {
@@ -1043,6 +1065,11 @@ async function handleEvent(
           stringField(properties, "toolCallId") ??
           stringField(metadata, "callID") ??
           stringField(metadata, "toolCallId");
+        // Fork (L-583): what its rules don't allow is never put to the user.
+        if (live.researchOnly) {
+          await live.client.replyPermission(id, "reject");
+          break;
+        }
         const kind = toolKindFromName(permission);
         const preview =
           previewFromToolPart({
@@ -1163,6 +1190,10 @@ async function handleEvent(
       if (!id) break;
       if ([...live.questions.values()].some((pending) => pending.id === id))
         break;
+      if (live.researchOnly) {
+        await live.client.rejectQuestion(id);
+        break;
+      }
       const questions = questionsFromUnknown(properties);
       const uiId = live.nextApprovalUiId++;
       const pending = waitQuestion(live, uiId, id, questions);

@@ -65,7 +65,7 @@ const {
   rewindCodexLastTurn,
   sendCodexTurn,
   stopCodexSession,
-  forgetMcpOffLists,
+  reloadCodexMcpServers,
   __codexTestReset,
 } = await import("./codex");
 import type { HarnessEvent } from "../../core/types";
@@ -181,6 +181,9 @@ async function startTurn(
     controlsAgents?: boolean;
     ephemeral?: boolean;
     codexStore?: "sakha";
+    researchOnly?: boolean;
+    /** What `config/read` answers, for a research-only turn. */
+    config?: unknown;
   } = {},
 ) {
   const events: HarnessEvent[] = [];
@@ -203,6 +206,7 @@ async function startTurn(
     controlsAgents: options.controlsAgents,
     ephemeral: options.ephemeral,
     codexStore: options.codexStore,
+    researchOnly: options.researchOnly,
     intent: options.intent,
     text: "summarize the changelog",
     attachments: [],
@@ -215,6 +219,12 @@ async function startTurn(
     "initialize",
   );
   reply(parse().find((m) => m.method === "initialize")!.id as number, {});
+  if (options.researchOnly) {
+    await waitFor(() => parse().some((m) => m.method === "config/read"), "config/read");
+    reply(parse().find((m) => m.method === "config/read")!.id as number, {
+      config: options.config,
+    });
+  }
   const threadMethod =
     (options.expectResume ?? options.resume)
       ? "thread/resume"
@@ -487,6 +497,47 @@ describe("codex live turn sequence", () => {
     });
   });
 
+  it("gives a research-only thread web search alone and asks the user nothing (L-583)", async () => {
+    const { events, turn } = await startTurn("codex-live", {
+      ephemeral: true,
+      researchOnly: true,
+      runtimeMode: "full-access",
+      config: { mcp_servers: { docs: { command: "node" } } },
+    });
+    const params = (method: string): unknown =>
+      parse().find((message) => message.method === method)?.params;
+    expect(params("thread/start")).toMatchObject({
+      approvalPolicy: "never",
+      sandbox: "read-only",
+      environments: [],
+      config: {
+        web_search: "live",
+        features: { shell_tool: false, unified_exec: false, apps: false, plugins: false },
+        mcp_servers: { docs: { enabled: false } },
+      },
+    });
+    expect(params("turn/start")).toMatchObject({
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "readOnly" },
+    });
+    const ask = (id: string, method: string, extra: object): void =>
+      onLine!(JSON.stringify({ id, method, params: { threadId: "thr_1", ...extra } }));
+    ask("run", "item/commandExecution/requestApproval", { itemId: "c", command: "ls" });
+    ask("question", "item/tool/requestUserInput", {
+      questions: [{ id: "q", question: "Continue?", options: null }],
+    });
+    sendMcpToolRequest(900, "search");
+    const result = (id: string | number): unknown =>
+      parse().find((message) => message.id === id && !message.method)?.result;
+    await waitFor(() => ["run", "question", 900].every((id) => result(id)), "answers");
+    expect(result("run")).toMatchObject({ decision: "decline" });
+    expect(result("question")).toEqual({ answers: {} });
+    expect(result(900)).toMatchObject({ action: "cancel" });
+    expect(events.some((event) => /requested|asked/.test(event.type))).toBe(false);
+    notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
+    await turn;
+  });
+
   it("keeps ephemeral helper threads out of saved Codex history", async () => {
     const first = await startTurn("codex-live", { ephemeral: true });
     expect(
@@ -681,69 +732,22 @@ describe("codex live turn sequence", () => {
     expect(sent).toEqual([]);
   });
 
-  it("starts Codex without the servers switched off for the project, and relaunches at the next send after a change", async () => {
-    invokeMock.mockImplementation(async (command: unknown) =>
-      command === "mcp_project_off_list" ? ["notion", "bad name; x"] : undefined,
-    );
-    const first = await startTurn("codex-off", { runtimeMode: "auto" });
-    const launchArgs = () =>
-      spawnChild.mock.calls.map((call) => call[2] as string[]);
-    expect(launchArgs().at(-1)).toEqual([
-      "-c",
-      "mcp_servers.notion.enabled=false",
-      "app-server",
-    ]);
+  it("asks the running app-server to reload MCP servers instead of restarting it", async () => {
+    const first = await startTurn("codex-mcp", { runtimeMode: "auto" });
+    const spawns = spawnChild.mock.calls.length;
+    expect(spawnChild.mock.calls.at(-1)?.[2]).toEqual(["app-server"]);
     notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
     await first.turn;
 
-    // Nothing changed: the same app-server serves the next message.
-    const spawnsBefore = spawnChild.mock.calls.length;
     sent.length = 0;
-    const same = sendFollowupTurn("codex-off");
-    await waitFor(() => parse().some((m) => m.method === "turn/start"), "turn/start");
-    expect(spawnChild.mock.calls.length).toBe(spawnsBefore);
-    reply(parse().find((m) => m.method === "turn/start")!.id as number, {
-      turn: { id: "turn_2", status: "inProgress" },
-    });
-    notify("turn/started", { turn: { id: "turn_2", status: "inProgress" } });
-    notify("turn/completed", { turn: { id: "turn_2", status: "completed" } });
-    await same.turn;
-
-    // The user switches notion on and docs off: one restart, resuming the thread.
-    invokeMock.mockImplementation(async (command: unknown) =>
-      command === "mcp_project_off_list" ? ["docs"] : undefined,
+    const reload = reloadCodexMcpServers();
+    await waitFor(
+      () => parse().some((m) => m.method === "config/mcpServer/reload"),
+      "config/mcpServer/reload",
     );
-    forgetMcpOffLists();
-    sent.length = 0;
-    const next = await startTurn("codex-off", {
-      runtimeMode: "auto",
-      expectResume: true,
-    });
-    expect(launchArgs().at(-1)).toEqual([
-      "-c",
-      "mcp_servers.docs.enabled=false",
-      "app-server",
-    ]);
-    expect(parse().some((m) => m.method === "thread/resume")).toBe(true);
-    notify("turn/completed", { turn: { id: "turn_1", status: "completed" } });
-    await next.turn;
-    invokeMock.mockImplementation(async () => []);
-  });
-
-  it("never restarts Codex in the middle of a turn because of an MCP switch", async () => {
-    invokeMock.mockImplementation(async () => []);
-    await startTurn("codex-busy", { runtimeMode: "auto" });
-    const spawns = spawnChild.mock.calls.length;
-    invokeMock.mockImplementation(async (command: unknown) =>
-      command === "mcp_project_off_list" ? ["docs"] : undefined,
-    );
-    forgetMcpOffLists();
-    // The first turn has not completed: sending now steers it, not a relaunch.
-    const during = sendFollowupTurn("codex-busy");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    reply(parse().find((m) => m.method === "config/mcpServer/reload")!.id as number, {});
+    await expect(reload).resolves.toEqual({ reloaded: 1, failed: 0 });
     expect(spawnChild.mock.calls.length).toBe(spawns);
-    invokeMock.mockImplementation(async () => []);
-    void during.turn.catch(() => undefined);
   });
 
   it("reopens a thread when app access changes its network policy", async () => {

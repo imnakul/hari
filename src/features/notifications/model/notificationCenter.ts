@@ -11,10 +11,18 @@ import type { HarnessId } from "../../sessions/model/session";
  */
 export type CenterNotificationKind =
   | "finished"
+  /** Fork (L-584): the turn failed, or the message never got through. */
+  | "failed"
   | "approval"
   | "question"
   | "automationSucceeded"
-  | "automationFailed";
+  | "automationFailed"
+  /** Fork (L-494): a scheduled prompt ran, or couldn't. */
+  | "scheduleSent"
+  | "scheduleFailed"
+  /** Fork (L-589): a followed pull request or build changed, or went wrong. */
+  | "followUpdate"
+  | "followFailed";
 
 export type CenterNotification = {
   id: string;
@@ -52,10 +60,15 @@ export const MAX_CENTER_NOTIFICATIONS = 100;
 
 const KINDS: readonly string[] = [
   "finished",
+  "failed",
   "approval",
   "question",
   "automationSucceeded",
   "automationFailed",
+  "scheduleSent",
+  "scheduleFailed",
+  "followUpdate",
+  "followFailed",
 ];
 
 function optionalString(value: unknown): value is string | undefined {
@@ -181,10 +194,15 @@ export function desktopCenterNotifications(
 
 export const CENTER_KIND_LABEL: Record<CenterNotificationKind, string> = {
   finished: "Reply ready",
+  failed: "Failed",
   approval: "Needs approval",
   question: "Has a question",
   automationSucceeded: "Automation finished",
   automationFailed: "Automation failed",
+  scheduleSent: "Scheduled prompt sent",
+  scheduleFailed: "Scheduled prompt failed",
+  followUpdate: "Pull request or build",
+  followFailed: "Pull request or build needs you",
 };
 
 /** Records a finished automation run; cancelled runs are left out by callers. */

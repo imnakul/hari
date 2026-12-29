@@ -15,11 +15,15 @@ import {
 } from "@/features/connection/ConnectionProvider";
 import { WorkspaceGate } from "@/features/connection/WorkspaceGate";
 
+import { CloudAutoSync } from "@/features/cloud/CloudAutoSync";
 import { SessionNotifications } from "@/features/notifications/SessionNotifications";
+import { LearnSync } from "@/features/learn/LearnSync";
+import { ResourcesSync } from "@/features/resources/ResourcesSync";
 import { LinkStreamSync } from "@/features/link/LinkStreamSync";
 import { NotificationFeedSync } from "@/features/notifications/NotificationFeedSync";
 import { PanelActions } from "@/features/notifications/PanelActions";
 import { ShareSync } from "@/features/share/ShareSync";
+import { ScheduleSync } from "@/features/schedules/ScheduleSync";
 import { PhoneNotificationsSync } from "@/features/phoneNotifications/PhoneNotificationsSync";
 import { PhoneUsageSync } from "@/features/phoneUsage/PhoneUsageSync";
 import { PcSync } from "@/features/pc/PcSync";
@@ -33,6 +37,8 @@ import { FinishedRunsSync } from "@/features/tabs/finishedRuns";
 import { WorkspaceProvider } from "@/features/workspace/WorkspaceProvider";
 import { WorkspaceLayout } from "@/features/workspace/WorkspaceLayout";
 import { Timed } from "@/ui/Timed";
+import { NoticeHost } from "@/ui/Notice";
+import { OutboxSync } from "@/features/sessions/OutboxSync";
 import {
   codeScreenOptions,
   HEADER_OWN_BLUR,
@@ -168,6 +174,8 @@ export default function RootLayout() {
               <WorkspaceGate>
                 <LinkedWorkspace />
               </WorkspaceGate>
+              {/* Fork (Hari, L-506): the app's notices, above every screen. */}
+              <NoticeHost />
             </ConnectionProvider>
           </SafeAreaProvider>
         </ThemeProvider>
@@ -207,6 +215,10 @@ function LinkedWorkspace() {
       <LinkStreamSync />
       {/* Fork (Hari, L-279): Share with the computer (after the stream). */}
       <ShareSync />
+      {/* Fork (Hari, L-494): scheduled prompts and their alarms. */}
+      <ScheduleSync />
+      {/* Fork (Hari, L-505): messages written while the computer was away. */}
+      <OutboxSync />
       {/* Fork (Hari, L-325): the phone's notifications in the computer's Share. */}
       <PhoneNotificationsSync />
       {/* Fork (Hari, L-398): the phone's screen time on the computer's Activity page. */}
@@ -215,6 +227,11 @@ function LinkedWorkspace() {
       <PcSync />
       {/* Fork (Hari, L-281): Tasks and Notes kept on the phone for offline. */}
       <ToolsSync />
+      {/* Fork (Hari, L-565): Learn, the same on the phone and the computer. */}
+      <LearnSync />
+      {/* Fork (Hari, L-579): Resources, the same on the phone and the computer. */}
+      <ResourcesSync />
+      <CloudAutoSync />
       <LiveUpdates />
       <HariUpdatePrompt />
       <SessionActivity />
@@ -273,6 +290,12 @@ function LinkedWorkspace() {
                 <Stack.Screen name="session-overview" options={screens.sheet} />
                 {/* Fork (Hari, L-275): the desktop bell's history. */}
                 <Stack.Screen name="notifications" options={pushed} />
+                {/* Fork (Hari, L-494): scheduled prompts, a place of its own. */}
+                <Stack.Screen name="schedules" options={pushed} />
+                {/* Fork (Hari, L-565): practice questions, a place of its own. */}
+                <Stack.Screen name="learn" options={pushed} />
+                {/* Fork (Hari, L-579): the Resources library, a place of its own. */}
+                <Stack.Screen name="resources" options={pushed} />
                 <Stack.Screen name="share" />
                 <Stack.Screen name="computer" />
                 <Stack.Screen name="changes" options={screens.changes} />
@@ -301,6 +324,9 @@ const SOLID_ROUTES = new Set([
   "tasks",
   "notes",
   "notifications",
+  "schedules",
+  "learn",
+  "resources",
   "sakha-profile/[sakhaId]",
 ]);
 

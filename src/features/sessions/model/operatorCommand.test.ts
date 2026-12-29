@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  RESOURCES_COMMAND,
   consumeOperatorCommand,
   isOperatorUserTurn,
   operatorEnabledInThread,
@@ -7,6 +8,7 @@ import {
   OPERATOR_COMMAND,
   tasksEnabledInThread,
   TASKS_COMMAND,
+  visualModeInThread,
   WHITEBOARD_COMMAND,
 } from "./operatorCommand";
 
@@ -35,6 +37,31 @@ describe("Tasks mode switch (L-437)", () => {
   });
 });
 
+describe("Visual answers mode of a chat (L-575)", () => {
+  const user = { id: "u", role: "user" as const, text: "hi" };
+  const old = (on: boolean) => ({ id: "m", role: "system" as const, text: "", visualAccess: on });
+
+  it("follows the composer's choice, else the default, until the first message", () => {
+    expect(visualModeInThread({ blocks: [] }, "auto")).toBe("auto");
+    expect(visualModeInThread({ blocks: [], visualChoice: "off" }, "auto")).toBe("off");
+    expect(visualModeInThread({ blocks: [{ ...user, draft: true }] }, "on")).toBe("on");
+  });
+
+  it("keeps the mode the chat started with, whatever the default becomes", () => {
+    const first = { ...user, visuals: "auto" as const };
+    expect(visualModeInThread({ blocks: [first, { ...user, id: "u2" }] }, "off")).toBe("auto");
+    const later = { id: "s", role: "system" as const, text: "", visuals: "off" as const };
+    expect(visualModeInThread({ blocks: [first, later] }, "on")).toBe("off");
+  });
+
+  it("leaves chats that were already going as they were", () => {
+    expect(visualModeInThread({ blocks: [user] }, "auto")).toBe("off");
+    expect(visualModeInThread({ blocks: [], providerSessionId: "native" }, "auto")).toBe("off");
+    expect(visualModeInThread({ blocks: [user, old(true)] }, "auto")).toBe("on");
+    expect(visualModeInThread({ blocks: [user, old(true), old(false)] }, "auto")).toBe("off");
+  });
+});
+
 describe("Operator composer command", () => {
   it("disables subsequent turns without deleting history and permits explicit reactivation", () => {
     const blocks = [
@@ -60,27 +87,32 @@ describe("Operator composer command", () => {
       text: "list my notes",
       matched: true,
       whiteboard: false,
+      resources: false,
     });
     expect(consumeOperatorCommand("  /OPERATOR\nstart a session")).toEqual({
       text: "start a session",
       matched: true,
       whiteboard: false,
+      resources: false,
     });
     expect(consumeOperatorCommand("/operator-extra list notes")).toEqual({
       text: "/operator-extra list notes",
       matched: false,
       whiteboard: false,
+      resources: false,
     });
     expect(consumeOperatorCommand("Explain /operator")).toEqual({
       text: "Explain /operator",
       matched: false,
       whiteboard: false,
+      resources: false,
     });
     for (const alias of ["/sakha", "/hari"]) {
       expect(consumeOperatorCommand(`${alias} list notes`)).toEqual({
         text: "list notes",
         matched: true,
         whiteboard: false,
+        resources: false,
       });
     }
   });
@@ -90,10 +122,23 @@ describe("Operator composer command", () => {
       text: "draw the sign-in flow",
       matched: true,
       whiteboard: true,
+      resources: false,
     });
-    expect(consumeOperatorCommand("/Whiteboard")).toEqual({ text: "", matched: true, whiteboard: true });
+    expect(consumeOperatorCommand("/Whiteboard")).toEqual({ text: "", matched: true, whiteboard: true, resources: false });
     expect(consumeOperatorCommand("/whiteboards x").matched).toBe(false);
     expect(WHITEBOARD_COMMAND.invocation).toBe("whiteboard");
+  });
+
+  it("turns on app access and the Resources library for /resources (L-535)", () => {
+    expect(consumeOperatorCommand("/resources find the pricing page")).toEqual({
+      text: "find the pricing page",
+      matched: true,
+      whiteboard: false,
+      resources: true,
+    });
+    expect(consumeOperatorCommand("/Resources").resources).toBe(true);
+    expect(consumeOperatorCommand("/resourcesx find").matched).toBe(false);
+    expect(RESOURCES_COMMAND.invocation).toBe("resources");
   });
 
   it("keeps access for later turns when a submitted user turn enabled it", () => {

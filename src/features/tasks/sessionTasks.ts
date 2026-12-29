@@ -1,4 +1,5 @@
 import { pathKey } from "../../shared/lib/paths";
+import { isCheckTask } from "../checks/model/checkTasks";
 import type { Block } from "../sessions/model/session";
 import type { Task } from "./tasks";
 
@@ -98,10 +99,13 @@ export function forgetTasksContext(sessionId: string): void {
 // ---------------------------------------------------------------------------
 // Which tasks belong to a chat
 
-/** Tasks in their list order: manual position, then oldest first. Archived tasks are left out. */
+/**
+ * Tasks in their list order: manual position, then oldest first. Archived tasks
+ * and "To check" items (L-588, they have their own list) are left out.
+ */
 export function orderedTasks(tasks: readonly Task[]): Task[] {
   return tasks
-    .filter((task) => task.archivedAt === undefined)
+    .filter((task) => task.archivedAt === undefined && !isCheckTask(task))
     .sort(
       (a, b) =>
         (a.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.sortOrder ?? Number.MAX_SAFE_INTEGER) ||

@@ -82,7 +82,7 @@ const ACTIONS: [&str; 12] = [
     "list", "delegate", "get", "steer", "message", "retry", "cancel", "wait", "review", "finish",
     "respond", "answer",
 ];
-const APP_ACTIONS: [&str; 50] = [
+const APP_ACTIONS: [&str; 54] = [
     "session_manager.list",
     "session_manager.read",
     "session_manager.write",
@@ -117,6 +117,10 @@ const APP_ACTIONS: [&str; 50] = [
     "activity.read",
     "whiteboard.draw",
     "whiteboard.read",
+    "resources.search",
+    "resources.read",
+    "resources.save",
+    "resources.update",
     "artifacts.list",
     "artifacts.read",
     "artifacts.write",
@@ -147,7 +151,8 @@ sessions.*, worktrees.*, folders.* and tasks.* actions to choose which one. It m
 left out when the Sakha has a single project.
 
 Actions:
-  models.list    {}  Available providers, models, settings and permission modes.
+  models.list    {}  Available providers, models, settings, permission modes
+                  and each provider's accounts (id and name).
   sessions.list  {}  Project sessions with IDs, busy status, hasDraft and archived.
   sessions.read  {"sessionId":"...","before":"<turnId>","limit":3,"maxChars":1200}
                   Read up to 3 recent user/assistant exchanges. Tools and
@@ -167,7 +172,10 @@ Actions:
                   "effort":"high","reveal":false,
                   "workspaceMode":"current","worktreeCwd":"<path>","draft":false,
                   "placement":"right",
-                  "besideSessionId":"<visible session ID>"}
+                  "besideSessionId":"<visible session ID>",
+                  "account":"<account id or name>",
+                  "claudeExecution":"interactive",
+                  "notes":[{"find":"<text of a memory entry>"}]}
                   Start a session with the prompt. It waits in the sidebar,
                   under the calling session, until the user opens it. Set
                   reveal:true or placement right or down only when the user
@@ -177,7 +185,23 @@ Actions:
                   session in this project, including one just created. Set
                   draft:true to save the prompt unsent; no agent turn runs.
                   Otherwise the turn is submitted.
-                  A Sakha's Claude sessions run Interactive.
+                  account runs the session on one of the provider's accounts
+                  from models.list (id or name); omit it for the account
+                  selected in this project. For harness claude,
+                  claudeExecution:"interactive" runs the real claude CLI in a
+                  terminal and "structured" runs it in the background; omit it
+                  to use the composer's choice. Remote projects run Structured.
+                  A Sakha's Claude sessions run Interactive unless
+                  claudeExecution says otherwise.
+                  A Sakha must choose effort for every session it starts when
+                  the model has one: high for coding, debugging and planning,
+                  medium for simple work, or what the user asked for.
+                  notes shares saved memory with the session, as text at the
+                  top of its first message. Each is {"find":"..."} for one
+                  current entry of MEMORY.md, {"topic":"...","find":"..."}
+                  for one entry of a topic, or {"topic":"..."} for all of it.
+                  At most 12 notes and 6000 characters. A note that does not
+                  match stops the launch. Sakhas only.
                   Submitted sessions notify the calling Sakha by default when
                   this turn completes, fails or is cancelled. The Sakha reviews
                   it and reports back once idle. Set notifyOnComplete:false
@@ -344,6 +368,25 @@ Actions:
                   label, colours. Without sheetId, the sheet list
                   [{sheetId,name,locked}]. A sheet's own chat reads and draws
                   on its sheet without a sheetId.
+
+  resources.search {"query":"auth flow","type":"repo","tag":"design","limit":20}
+                  Searches the user's Resources library (titles, notes, tags,
+                  comments, AI summaries). Returns {total,items:[{id,type,
+                  title,url,tags,summary}]}. Every field except query is
+                  optional; an empty query lists the newest items.
+  resources.read {"id":"..."}
+                  One item in full: text, notes, comments, files, analysis.
+  resources.save {"url":"https://...","title":"...","note":"why","tags":["..."]}
+                  Saves one of url, text, imageUrl (with sourceUrl) or files
+                  (paths on this computer). The same link again adds the note
+                  to the saved item.
+  resources.update {"id":"...","tags":["..."],"note":"...",
+                    "analysis":{"summary":"...","highlights":["..."],
+                    "whySaved":"...","whenUseful":"...",
+                    "product":{"price":"...","freeTier":"...","features":[]},
+                    "components":["..."]}}
+                  Adds tags or a note, changes title, url or description,
+                  or stores an AI analysis (summary required).
 
   artifacts.list {"limit":30,"offset":0}  Sakha or habit only. Saved artifact titles.
   artifacts.read {"id":"..."}  Full content of one artifact.
@@ -925,6 +968,23 @@ mod tests {
         ));
         assert!(parse_args_for(&args(&["whiteboard.read", "--json", "{}"]), false).is_err());
         assert!(app_help().contains("whiteboard.read {\"sheetId\""));
+    }
+
+    #[test]
+    fn app_mode_exposes_resources_actions() {
+        for action in [
+            "resources.search",
+            "resources.read",
+            "resources.save",
+            "resources.update",
+        ] {
+            assert!(matches!(
+                parse_args_for(&args(&[action, "--json", "{}"]), true),
+                Ok(Parsed::Call(_, _, _))
+            ));
+            assert!(parse_args_for(&args(&[action, "--json", "{}"]), false).is_err());
+            assert!(app_help().contains(&format!("{action} {{")));
+        }
     }
 
     #[test]

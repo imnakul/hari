@@ -21,6 +21,7 @@ import { HarnessIcon } from "./HarnessIcon";
 import { ProjectMascot } from "../../projects/ui/ProjectMascot";
 import { TerminalSpinner } from "./TerminalSpinner";
 import { useSessionLabel } from "./useSessionMetadata";
+import { useSessionAccountLabel } from "./useCompactModelLabels";
 
 /** Fork (L-482): one agent is enough to show the Working card. */
 const LIVE_AGENT_MIN = 1;
@@ -43,28 +44,28 @@ type Props = {
 type Groups = {
   running: LiveAgent[];
   waiting: LiveAgent[];
+  /** Finished runs: ones not opened yet first, then opened ones (L-485, L-495). */
   done: LiveAgent[];
-  /** Fork (L-485): finished runs the user has opened since. */
-  completed: LiveAgent[];
 };
 
 function groupAgents(agents: LiveAgent[]): Groups {
-  const groups: Groups = { running: [], waiting: [], done: [], completed: [] };
+  const groups: Groups = { running: [], waiting: [], done: [] };
+  const opened: LiveAgent[] = [];
   for (const agent of agents) {
     if (agent.needsApproval) groups.waiting.push(agent);
-    else if (agent.done && agent.seen) groups.completed.push(agent);
+    else if (agent.done && agent.seen) opened.push(agent);
     else if (agent.done) groups.done.push(agent);
     else groups.running.push(agent);
   }
+  groups.done.push(...opened);
   return groups;
 }
 
-function countsLabel({ running, waiting, done, completed }: Groups): string {
+function countsLabel({ running, waiting, done }: Groups): string {
   return [
     running.length ? `${running.length} running` : "",
     waiting.length ? `${waiting.length} needs you` : "",
     done.length ? `${done.length} done` : "",
-    completed.length ? `${completed.length} completed` : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -73,9 +74,9 @@ function countsLabel({ running, waiting, done, completed }: Groups): string {
 /**
  * Fork (L-482): the sidebar's Working row. Styled like Session Manager (icon,
  * label, coloured counts); pressing it grows a Working panel upward from the
- * row, over the sidebar, with Running, Needs attention, Done and Completed
- * columns. Done holds finished runs not opened yet; opening one moves it to
- * Completed (L-485), which lasts for this app run.
+ * row, over the sidebar, with Running, Needs attention and Done columns.
+ * Done lists finished runs not opened yet (green) above opened ones, which
+ * stay for this app run (L-485; one Done column since L-495).
  */
 export function LiveAgentsPreview({
   agents,
@@ -110,9 +111,8 @@ export function LiveAgentsPreview({
 
   const groups = groupAgents(agents);
   const counts = countsLabel(groups);
-  const finished = [...groups.done, ...groups.completed];
-  const dismissDone = onDismiss && finished.length
-    ? () => finished.forEach((agent) => onDismiss(agent))
+  const dismissDone = onDismiss && groups.done.length
+    ? () => groups.done.forEach((agent) => onDismiss(agent))
     : undefined;
   const close = () => {
     setOrigin(null);
@@ -157,7 +157,8 @@ export function LiveAgentsPreview({
           counts={{
             inProgress: groups.running.length,
             needsAttention: groups.waiting.length,
-            done: groups.done.length,
+            // The row's green count: finished runs not opened yet.
+            done: groups.done.filter((agent) => !agent.seen).length,
           }}
         />
       </button>
@@ -184,8 +185,8 @@ export function LiveAgentsPreview({
 
 /** Space between the card and the panel, and the panel and the window's edges. */
 const PANEL_GAP = 6;
-/** Narrower than this, four columns stop fitting their cards. */
-const PANEL_MIN_WIDTH = 720;
+/** Narrower than this, the three columns' cards cut their titles short (L-495). */
+const PANEL_MIN_WIDTH = 1140;
 const PANEL_MAX_HEIGHT = 720;
 /** Keeps the panel below the title bar. */
 const PANEL_TOP_INSET = 52;
@@ -230,8 +231,7 @@ function prefersReducedMotion(): boolean {
 const COLUMNS = [
   { key: "running", title: "Running", empty: "Nothing running" },
   { key: "waiting", title: "Needs attention", empty: "Nothing waiting" },
-  { key: "done", title: "Done", empty: "Nothing new" },
-  { key: "completed", title: "Completed", empty: "Nothing opened yet" },
+  { key: "done", title: "Done", empty: "Nothing finished" },
 ] as const;
 
 function WorkingOverlay({
@@ -314,21 +314,30 @@ function WorkingOverlay({
   if (!from) return null;
   const box = panelBox(from, trigger.current);
   const reduced = prefersReducedMotion();
-  // Grow upward out of the card: anchored at its bottom-left corner.
+  // Fork (L-495): the whole frame grows out of the Working row and folds back
+  // into it. A transform, not opacity: opacity under 1 would drop the glass's
+  // blur mid-animation, which is why the frame used to vanish at once on close.
+  // Fork (L-514): folded, the frame is moved and scaled onto the row's own
+  // rectangle, every edge onto the row's edge, so it lands on the button. A
+  // scale around the row's middle left a flat strip above it and to its right.
+  const frameTop = window.innerHeight - box.bottom - box.height;
   const frameStyle: CSSProperties = {
     left: box.left,
     bottom: box.bottom,
     width: box.width,
     height: box.height,
     zIndex: LAYER.popover,
-    // No fade on the glass itself: it shows at rest and leaves at once.
-    visibility: shown ? "visible" : "hidden",
+    transformOrigin: "0 0",
+    transform:
+      shown || reduced
+        ? "none"
+        : `translate(${from.left - box.left}px, ${from.top - frameTop}px) scale(${Math.max(0.01, from.width / box.width)}, ${Math.max(0.01, from.height / box.height)})`,
+    transition: `transform ${OVERLAY_MS}ms var(--motion-ease-out)`,
   };
+  // The content fades faster than the frame folds, so it never shows squashed.
   const style: CSSProperties = {
-    transformOrigin: `${Math.max(0, from.left + from.width / 2 - box.left)}px 100%`,
-    transform: shown || reduced ? "none" : "translateY(8px) scale(0.96)",
     opacity: shown ? 1 : 0,
-    transition: `transform ${OVERLAY_MS}ms var(--motion-ease-out), opacity ${Math.round(OVERLAY_MS * 0.7)}ms var(--motion-ease-out)`,
+    transition: `opacity ${Math.round(OVERLAY_MS * (shown ? 0.8 : 0.45))}ms var(--motion-ease-out)`,
   };
 
   return createPortal(
@@ -372,7 +381,7 @@ function WorkingOverlay({
           <Minimize2 className="size-3.5" strokeWidth={1.75} />
         </button>
       </header>
-      <div className="relative z-[1] grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-y-auto px-3 pb-3 sm:grid-cols-4 sm:overflow-hidden">
+      <div className="relative z-[1] grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-y-auto px-3 pb-3 sm:grid-cols-3 sm:overflow-hidden">
         {COLUMNS.map((column) => (
           <WorkingColumn
             key={column.key}
@@ -430,9 +439,7 @@ function WorkingColumn({
       ? "bg-amber-400"
       : columnKey === "done"
         ? "bg-emerald-400"
-        : columnKey === "completed"
-          ? "bg-content/35"
-          : "bg-accent";
+        : "bg-accent";
   return (
     <section
       aria-label={title}
@@ -512,16 +519,19 @@ function LiveAgentCard({
     ? "Need approval"
     : agent.done
       ? agent.seen
-        ? "Completed"
+        ? "Opened"
         : "Done"
       : agent.activity;
   const live = !agent.needsApproval && !agent.done;
   const finished =
     agent.done && agent.finishedAt != null ? formatFinishedAt(agent.finishedAt, now) : "";
   const finishedLabel = finished ? `Finished ${finished}` : "";
-  const title = [name, project, activity, finishedLabel, elapsed]
-    .filter(Boolean)
-    .join("\n");
+  // Fork (L-514): what the run uses: model, effort, and the account when the
+  // provider has more than one (L-196).
+  const account = useSessionAccountLabel(agent);
+  const runWith = [agent.model, agent.effort, account].filter(Boolean).join(" · ");
+  const details = [name, project, runWith, activity, finishedLabel, elapsed].filter(Boolean);
+  const title = details.join("\n");
 
   return (
     // A wrapper, so the dismiss button sits beside the card's button
@@ -530,9 +540,7 @@ function LiveAgentCard({
       <button
         type="button"
         title={title}
-        aria-label={[name, project, activity, finishedLabel, elapsed]
-          .filter(Boolean)
-          .join(", ")}
+        aria-label={details.join(", ")}
         aria-current={selected ? "true" : undefined}
         data-live-agent-card={agent.id}
         onClick={(event) => event.altKey ? onSelect?.(agent.id, { altKey: true }) : onSelect?.(agent.id)}
@@ -576,13 +584,11 @@ function LiveAgentCard({
           ) : (
             <TerminalSpinner className="inline-block w-3 select-none text-center text-[11px] leading-none" />
           )}
-          <span className="min-w-0 truncate">{activity}</span>
-        </span>
-        <span className="mt-1 flex min-w-0 items-center gap-1.5 pl-4 text-[11px] leading-tight text-content/45">
-          <HarnessIcon harness={agent.harness} className="size-3 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{project}</span>
+          <span className="min-w-0 flex-1 truncate">{activity}</span>
+          {/* Fork (L-514): the time sits in the status line's free end, so the
+              line below has room for what the run uses. */}
           {finished ? (
-            <span className="shrink-0 tabular-nums">{finished}</span>
+            <span className="shrink-0 tabular-nums text-content/45">{finished}</span>
           ) : null}
           {finished && elapsed ? (
             <span aria-hidden className="shrink-0 text-content/30">
@@ -590,8 +596,15 @@ function LiveAgentCard({
             </span>
           ) : null}
           {elapsed ? (
-            <span className="shrink-0 tabular-nums">{elapsed}</span>
+            <span className="shrink-0 tabular-nums text-content/45">{elapsed}</span>
           ) : null}
+        </span>
+        <span className="mt-1 flex min-w-0 items-center gap-1.5 pl-4 text-[11px] leading-tight text-content/45">
+          <HarnessIcon harness={agent.harness} className="size-3 shrink-0" />
+          <span data-live-agent-run className="min-w-0 flex-1 truncate">
+            {runWith}
+          </span>
+          <span className="min-w-0 max-w-[45%] shrink truncate">{project}</span>
         </span>
       </button>
       {onDismiss ? (

@@ -1,9 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { hasHeadlessChildBackend, resolveClaudeBinary } from "../../core/child";
+import { claudeMcpGeneration } from "./claudeMcpGeneration";
 import {
   HarnessNeedsAttentionError,
   NativeForkError,
   NativeResumeError,
+  PromptNotSentError,
   TurnNotReadyError,
   type ApprovalDecision,
   type HarnessEvent,
@@ -35,21 +37,35 @@ import {
 import {
   canLaunchWithPrompt,
   composerShowsPaste,
+  draftTailShowsPaste,
   interactiveTranscriptEvents,
+  interactiveTaskEnded,
   interactiveTaskNotification,
   newTranscriptState,
   type TranscriptState,
 } from "./claudeInteractiveProtocol";
 import {
+  agentStepEvent,
+  dropLiveText,
+  isKnownText,
+  liveTextEvents,
+  liveToolEndEvents,
+  liveToolEvents,
+} from "./claudeInteractiveLive";
+import {
   createInteractiveTerminal,
   type InteractiveTerminal,
   type InteractiveReadiness,
 } from "./claudeInteractiveTerminal";
+import { sameNativeMenu, type NativeMenu } from "./claudeInteractiveMenu";
 import {
+  CONTROL_CHARS,
   INTERACTIVE_ATTACHMENTS_HEADER,
   interactiveNotesText,
   interactivePromptMatches,
   interactivePromptNearlyMatches,
+  interactivePromptRewritten,
+  withoutControlChars,
 } from "./claudeInteractivePrompt";
 
 type Binding = { nativeId: string; cwd: string; accountId?: string };
@@ -88,9 +104,13 @@ type Live = {
   id: string;
   binding: Binding;
   key: string;
+  /** Fork (L-517): the MCP change count this Claude started on. */
+  mcpGeneration: number;
   terminal: InteractiveTerminal;
   stopped: boolean;
   fault?: string;
+  /** The fault left our own pasted message in the prompt, never submitted. */
+  unsentDraft?: boolean;
   phase: string;
   sequence: number;
   transcript: TranscriptState;
@@ -98,6 +118,8 @@ type Live = {
   onEvent: (event: HarnessEvent) => void;
   timer?: ReturnType<typeof setTimeout>;
   approvals: Map<number, Record<string, unknown>>;
+  /** Fork (L-563): Claude's own menu the chat is asking about. */
+  menu?: OpenMenu;
   external?: string;
   stopping: number;
   lastBlocked?: ReadinessSnapshot;
@@ -109,12 +131,37 @@ type Live = {
   uncertainBackground: boolean;
   /** Shell/monitor tasks to show as running in the chat, with their labels (L-265). */
   shownBackground: Map<string, string>;
-  shownBackgroundKey: string;
+  shownBackgroundKey: string | undefined;
+  /** The command each shown task runs, to stop it directly (L-490). */
+  backgroundCommands: Map<string, string>;
+  /** Fork (L-560): the call that started each subagent, and which ones the chat shows working. */
+  agentCalls: Map<string, string>;
+  shownAgents: Set<string>;
+  /** Fork (L-561): the context size Claude reports for this chat's model. */
+  contextWindow?: number;
   seenMessages: Set<string>;
   lastParkCheck: number;
   continuation?: string;
+  /** Fork (L-572): Claude answers a background note before our waiting prompt. */
+  noteFirst?: boolean;
+  /** Fork (L-554): live rows of the next autonomous reply, until its turn opens. */
+  held: Record<string, unknown>[];
+  /**
+   * Fork (L-556): the open turn was interrupted. `settling` waits for its last
+   * records; `confirmed` once the transcript says so; `doubted` when Claude
+   * seemed to go on, until the transcript says otherwise.
+   */
+  interrupted?: "settling" | "confirmed" | "doubted";
   stopText?: string;
   lastReply?: string[];
+};
+type MenuOutcome = "answered" | "skipped" | "gone";
+type OpenMenu = {
+  requestId: number;
+  menu: NativeMenu;
+  /** The chosen answer is being entered in Claude's terminal. */
+  answering: boolean;
+  settle: (outcome: MenuOutcome) => void;
 };
 const bindings = new Map<string, Binding>();
 const RECLAIM_AFTER_INPUT_MS = 1500;
@@ -234,6 +281,143 @@ export function interactiveClaudeExternalTurn(id: string): string | undefined {
   return lives.get(id)?.external;
 }
 
+/**
+ * Request ids of Claude's own menus, above any id the hook bridge gives out.
+ * Positive because phone notifications carry them as plain digits.
+ */
+let nextMenuRequest = 2_000_000_000;
+const MENU_CHECK_MS = 200;
+/** How long Claude may take to redraw its menu after a key. */
+const MENU_KEY_MS = 3000;
+/** A menu missing this long was answered in the terminal. */
+const MENU_GONE_MS = 1500;
+const MENU_QUESTION = "menu";
+
+const pause = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Fork (L-563): asks in the chat what Claude is asking in its terminal, such
+ * as how to resume a long, old conversation, and waits for the answer. The
+ * answer can come from the chat, the phone or the terminal itself.
+ */
+async function askNativeMenu(
+  live: Live,
+  menu: NativeMenu,
+): Promise<MenuOutcome> {
+  const requestId = nextMenuRequest++;
+  let outcome: MenuOutcome | undefined;
+  const open: OpenMenu = {
+    requestId,
+    menu,
+    answering: false,
+    settle: (result) => {
+      outcome ??= result;
+    },
+  };
+  live.menu = open;
+  emit(live, {
+    type: "question.asked",
+    requestId,
+    title: "Claude Code question",
+    questions: [
+      {
+        id: MENU_QUESTION,
+        prompt: menu.prompt,
+        multiSelect: false,
+        allowCustom: false,
+        options: menu.options.map((option, index) => ({
+          id: String(index),
+          ...option,
+        })),
+      },
+    ],
+  });
+  let seen = Date.now();
+  while (!outcome) {
+    await pause(MENU_CHECK_MS);
+    if (live.stopped || live.fault || live.terminal.stopped) open.settle("gone");
+    else if (open.answering || sameNativeMenu(menu, live.terminal.menu()))
+      seen = Date.now();
+    else if (Date.now() - seen >= MENU_GONE_MS) open.settle("gone");
+  }
+  live.menu = undefined;
+  // Calls `onEvent` directly: a stopped Claude must not leave its question open.
+  live.onEvent({
+    type: "question.resolved",
+    requestId,
+    decision: outcome === "gone" ? "cancelled" : outcome,
+  });
+  return outcome;
+}
+
+/** Wait until the menu's pointer satisfies `done`, or the menu closed. */
+async function awaitMenu(
+  live: Live,
+  menu: NativeMenu,
+  done: (current: NativeMenu | null) => boolean,
+): Promise<boolean> {
+  const until = Date.now() + MENU_KEY_MS;
+  while (Date.now() < until && !live.stopped && !live.terminal.stopped) {
+    const current = live.terminal.menu();
+    if (done(sameNativeMenu(menu, current) ? current : null)) return true;
+    await pause(50);
+  }
+  return false;
+}
+
+/**
+ * Moves Claude's pointer to the chosen option one key at a time, reading the
+ * screen after each, and presses Enter only while it is on that option.
+ */
+async function answerNativeMenu(
+  live: Live,
+  open: OpenMenu,
+  reply: UserQuestionReply | undefined,
+): Promise<void> {
+  if (open.answering) return;
+  const choice =
+    reply?.kind === "answered"
+      ? Number(reply.answers[MENU_QUESTION]?.[0] ?? NaN)
+      : NaN;
+  if (!open.menu.options[choice]) {
+    open.settle("skipped");
+    return;
+  }
+  open.answering = true;
+  try {
+    for (let step = 0; step <= open.menu.options.length; step++) {
+      let at = -1;
+      if (
+        !(await awaitMenu(live, open.menu, (current) => {
+          at = current?.selected ?? -1;
+          return !!current;
+        }))
+      )
+        break;
+      if (at === choice) {
+        await live.terminal.pressMenuKey("enter");
+        if (await awaitMenu(live, open.menu, (current) => !current))
+          open.settle("answered");
+        break;
+      }
+      await live.terminal.pressMenuKey(at < choice ? "down" : "up");
+      const before = at;
+      await awaitMenu(
+        live,
+        open.menu,
+        (current) => !!current && current.selected !== before,
+      );
+    }
+  } catch {
+    /* reported as unanswered below */
+  } finally {
+    open.answering = false;
+    // Still open: the terminal is the way to answer it.
+    open.settle("skipped");
+  }
+}
+
 /** Screen states that clear on their own once Claude's terminal output settles. */
 const TRANSIENT_READINESS = new Set(["settling", "parsing", "prompt-mismatch"]);
 
@@ -249,6 +433,7 @@ async function waitForIdlePrompt(
   deadline: number,
   transientOnly = false,
 ): Promise<void> {
+  const answered: NativeMenu[] = [];
   while (
     !live.stopped &&
     !live.fault &&
@@ -258,6 +443,16 @@ async function waitForIdlePrompt(
     !live.terminal.owner &&
     Date.now() < deadline
   ) {
+    const menu = live.menu ? null : live.terminal.menu();
+    if (menu) {
+      // Asked before and still there: only the terminal can answer it.
+      if (answered.some((seen) => sameNativeMenu(seen, menu))) return;
+      answered.push(menu);
+      const asked = Date.now();
+      if ((await askNativeMenu(live, menu)) === "skipped") return;
+      deadline += Date.now() - asked;
+      continue;
+    }
     const screen = live.terminal.inspect();
     if (transientOnly && !TRANSIENT_READINESS.has(screen.reason)) return;
     if (
@@ -310,12 +505,16 @@ function faultError(live: Live): Error {
     ? new Error(message)
     : new HarnessNeedsAttentionError(message);
 }
-function fail(live: Live, message: string): void {
+/** `unsent`: Enter was never pressed, so the message can safely go again. */
+function fail(live: Live, message: string, unsent = false): void {
   live.fault = message;
+  live.unsentDraft = unsent && !live.terminal.stopped;
   live.terminal.owner = true;
   clearTimeout(live.pending?.timer);
   const hadPending = !!live.pending;
-  live.pending?.reject(faultError(live));
+  live.pending?.reject(
+    live.unsentDraft ? new PromptNotSentError(message) : faultError(live),
+  );
   live.pending = undefined;
   if (!hadPending) emit(live, { type: "session.error", message });
   finishExternal(live);
@@ -357,12 +556,177 @@ function complete(live: Live): void {
     );
     return;
   }
+  // Only a reply Claude reported as finished is known to be saved in full.
+  if (live.stopText)
+    for (const event of dropLiveText(live.transcript.live)) emit(live, event);
+  live.interrupted = undefined;
   emit(live, { type: "message.completed" });
   emit(live, { type: "reasoning.completed" });
   finishExternal(live);
   clearTimeout(live.pending?.timer);
   live.pending?.resolve();
   live.pending = undefined;
+}
+
+/** Opens a turn Hari did not send, for a reply Claude started by itself. */
+function startExternal(live: Live, key: string): void {
+  live.interrupted = undefined;
+  live.external = `interactive:${live.binding.nativeId}:${key}`;
+  live.onEvent({
+    type: "externalTurn.started",
+    turnId: live.external,
+    text: "",
+    nativeId: live.binding.nativeId,
+  });
+}
+
+/** Live rows kept while Claude switches to an autonomous reply. */
+const MAX_HELD = 500;
+
+/**
+ * Fork (L-554): shows reply text and tool calls as Claude produces them. The
+ * saved transcript takes over each one, so a row that belongs to no open turn
+ * is left to it.
+ */
+function liveRow(live: Live, row: Record<string, unknown>): void {
+  const ending = isToolEnd(row);
+  // The end of a call the old turn shows belongs there, not with the held rows.
+  if (
+    live.continuation &&
+    (!ending || live.held.some((held) => held.tool_use_id === row.tool_use_id))
+  ) {
+    // The old turn stays open until its notification reaches the transcript.
+    if (live.held.length < MAX_HELD) live.held.push(row);
+    return;
+  }
+  if (!live.pending?.accepted && !live.external) return;
+  const { transcript } = live;
+  if (ending) {
+    // Not new work, so it says nothing about an interrupted turn going on.
+    for (const event of liveToolEndEvents(row, transcript.live, transcript.tools))
+      emit(live, event);
+    return;
+  }
+  if (live.interrupted && !isKnownText(row, transcript.live)) {
+    if (live.interrupted === "confirmed") return;
+    // New work: the interrupt was an earlier turn's, reported late. A hook that
+    // was already on its way looks the same, so the transcript has the last word.
+    live.interrupted = "doubted";
+    live.stopping = 0;
+    if (live.pending) live.pending.sawStop = false;
+  }
+  const events =
+    row.hook_event_name === "MessageDisplay"
+      ? liveTextEvents(row, transcript.live)
+      : liveToolEvents(row, transcript.live, transcript.tools);
+  for (const event of events) emit(live, event);
+}
+
+function isToolEnd(row: Record<string, unknown>): boolean {
+  return (
+    row.hook_event_name === "PostToolUse" ||
+    row.hook_event_name === "PostToolUseFailure"
+  );
+}
+
+/**
+ * Fork (L-560): shows what a subagent is doing inside the row of the call that
+ * started it. Sent past the open turn, because a subagent can outlive it.
+ */
+function agentRow(live: Live, agent: string, row: Record<string, unknown>): void {
+  if (typeof row.parent_tool_use_id === "string")
+    live.agentCalls.set(agent, row.parent_tool_use_id);
+  const callId = live.agentCalls.get(agent);
+  if (live.stopped || !callId) return;
+  if (row.hook_event_name !== "PreToolUse" && !isToolEnd(row)) return;
+  const step = agentStepEvent(row, callId);
+  if (!step) return;
+  // Repeated with each step: the first could be ahead of the call's own row.
+  if (live.background.has(`agent:${agent}`)) {
+    live.shownAgents.add(agent);
+    live.onEvent({ type: "agent.running", callId, running: true });
+  }
+  live.onEvent(step);
+}
+
+/** Fork (L-560): tells the chat which subagents started or stopped working. */
+function syncAgents(live: Live, resend = false): void {
+  if (live.stopped) return;
+  for (const [agent, callId] of live.agentCalls) {
+    const running = live.background.has(`agent:${agent}`);
+    if (!resend && running === live.shownAgents.has(agent)) continue;
+    if (running) live.shownAgents.add(agent);
+    else live.shownAgents.delete(agent);
+    live.onEvent({ type: "agent.running", callId, running });
+  }
+}
+
+/** Fork (L-561): the main chat's own context size, 200k or 1M. */
+function noteContextWindow(live: Live, row: Record<string, unknown>): void {
+  if (row.hook_event_name === "PostModelSwitch") live.contextWindow = undefined;
+  const size = asRecord(row.context_window)?.context_window_size;
+  if (typeof size !== "number" || size <= 0 || size === live.contextWindow)
+    return;
+  live.contextWindow = size;
+  emit(live, { type: "context", window: size });
+}
+
+/** Replays the rows of an autonomous reply once the turn before it has ended. */
+function releaseHeld(live: Live): void {
+  const held = live.held.splice(0);
+  if (!held.length || live.pending) return;
+  if (!live.external) {
+    startExternal(live, String(held[0].message_id ?? held[0].tool_use_id));
+    // A Stop from before this reply must not end it.
+    if (live.phase !== "ready") live.stopping = 0;
+  }
+  for (const row of held) liveRow(live, row);
+}
+
+/** Fork (L-556): the open turn ends once its last records are in. */
+function settleInterrupt(
+  live: Live,
+  state: "settling" | "confirmed",
+): void {
+  live.interrupted = state;
+  live.stopping = 1;
+  live.stopText = undefined;
+  if (live.pending) live.pending.sawStop = true;
+}
+
+/** Claude's own transcript note for a turn stopped by Esc. */
+function isInterruptNote(row: Record<string, unknown>): boolean {
+  if (row.type !== "user" || row.isSidechain === true) return false;
+  const content = asRecord(row.message)?.content;
+  const texts = Array.isArray(content)
+    ? content.map((part) => asRecord(part)?.text)
+    : [content];
+  return texts.some(
+    (text) =>
+      typeof text === "string" &&
+      text.startsWith("[Request interrupted by user"),
+  );
+}
+
+/** Why Claude stopped, for a turn that ended without a reply. */
+function interruptText(row: Record<string, unknown>): string {
+  if (row.reason === "permission_denied")
+    return "Stopped: a permission was denied";
+  if (row.source === "session") return "Stopped by another Claude session";
+  if (row.source === "system") return "Claude Code stopped this reply";
+  return row.via === "client"
+    ? "Stopped from another app"
+    : "Stopped in the terminal";
+}
+
+/** "claude-opus-5-6" → "Opus 5.6"; anything unfamiliar stays as it is. */
+function modelName(id: unknown): string | undefined {
+  if (typeof id !== "string" || !id) return undefined;
+  const match =
+    /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[\w+\])?$/.exec(id);
+  if (!match) return id;
+  const [, family, major, minor] = match;
+  return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
 }
 
 /** Marks a shell or monitor task Claude runs in the background for the chat. */
@@ -380,13 +744,27 @@ function showBackground(live: Live, key: string, label: unknown): void {
  * until Claude wakes up. Todo-list tasks and subagents are not shown.
  */
 function syncBackground(live: Live): void {
+  syncAgents(live);
   for (const key of live.shownBackground.keys())
     if (!live.background.has(key)) live.shownBackground.delete(key);
+  for (const key of live.backgroundCommands.keys())
+    if (!live.background.has(key)) live.backgroundCommands.delete(key);
   const tasks = [...live.shownBackground.values()];
   const key = tasks.join("\n");
   if (key === live.shownBackgroundKey || live.stopped) return;
   live.shownBackgroundKey = key;
   live.onEvent({ type: "background.updated", tasks });
+}
+
+/**
+ * Fork (L-489): hands the current list to a new listener. A send that failed
+ * before taking over left the old one in place, so an "all done" update could
+ * be lost and the chat kept showing a finished task.
+ */
+function resendBackground(live: Live): void {
+  live.shownBackgroundKey = undefined;
+  syncAgents(live, true);
+  syncBackground(live);
 }
 
 function hookEvent(live: Live, row: Record<string, unknown>): void {
@@ -401,9 +779,19 @@ function hookEvent(live: Live, row: Record<string, unknown>): void {
   const toolInput = asRecord(row.tool_input);
   if (event === "PreToolUse" && toolInput?.run_in_background === true)
     live.uncertainBackground = true;
-  const backgroundId = asRecord(row.tool_response)?.backgroundTaskId;
+  const response = asRecord(row.tool_response);
+  if (
+    event === "PostToolUse" &&
+    !agent &&
+    typeof response?.agentId === "string" &&
+    typeof row.tool_use_id === "string"
+  )
+    live.agentCalls.set(response.agentId, row.tool_use_id);
+  const backgroundId = response?.backgroundTaskId;
   if (event === "PostToolUse" && typeof backgroundId === "string") {
     live.background.add(`task:${backgroundId}`);
+    if (typeof toolInput?.command === "string")
+      live.backgroundCommands.set(`task:${backgroundId}`, toolInput.command);
     showBackground(
       live,
       `task:${backgroundId}`,
@@ -415,8 +803,12 @@ function hookEvent(live: Live, row: Record<string, unknown>): void {
       Array.isArray(row.background_tasks) &&
       Array.isArray(row.session_crons)
     ) {
-      for (const key of live.background)
-        if (key.startsWith("task:")) live.background.delete(key);
+      // Fork (L-516): the snapshot lists subagents too (`type: "subagent"`,
+      // its id the SubagentStart `agent_id`), so it is the whole truth about
+      // background work and replaces every key, not only the `task:` ones.
+      // A stopped subagent never gets its SubagentStop, so keeping its key
+      // left the session pinned to its launch model and effort for good.
+      live.background.clear();
       live.uncertainBackground = row.session_crons.length > 0;
       for (const raw of row.background_tasks) {
         const entry = asRecord(raw);
@@ -429,24 +821,28 @@ function hookEvent(live: Live, row: Record<string, unknown>): void {
         else if (
           !["completed", "failed", "killed", "stopped"].includes(entry.status)
         ) {
-          live.background.add(`task:${entry.id}`);
-          showBackground(live, `task:${entry.id}`, entry.description);
+          const key = `${entry.type === "subagent" ? "agent" : "task"}:${entry.id}`;
+          live.background.add(key);
+          showBackground(live, key, entry.description);
         }
       }
     } else live.uncertainBackground = true;
   }
   syncBackground(live);
+  if (agent) agentRow(live, agent, row);
   if (row.agent_id && event !== "PermissionRequest") return;
+  if (!agent) noteContextWindow(live, row);
   if (event === "UserPromptSubmit") {
     const taskId = interactiveTaskNotification(row.prompt);
-    if (
-      taskId &&
-      row.prompt !== live.pending?.text &&
-      live.background.has(`task:${taskId}`)
-    ) {
+    // Fork (L-572): never asks whether the task is still in `background`. The
+    // Stop just before the note may already have left it out, and the note then
+    // locked the chat as "different input".
+    if (taskId && row.prompt !== live.pending?.text) {
       // Keep old-turn transcript lines attached to their turn. The native JSONL
       // user notification is the boundary for the next autonomous response.
       live.continuation = taskId;
+      // Our own prompt waits behind the note's reply.
+      live.noteFirst = !!live.pending && !live.pending.accepted;
       return;
     }
     // A new prompt means Claude finished whatever it was doing. End a turn
@@ -462,7 +858,11 @@ function hookEvent(live: Live, row: Record<string, unknown>): void {
       });
     }
     live.stopping = 0;
-    live.transcript = newTranscriptState();
+    live.interrupted = undefined;
+    live.continuation = undefined;
+    live.noteFirst = false;
+    live.held = [];
+    live.transcript = newTranscriptState(live.transcript);
     live.stopText = undefined;
     live.lastReply = undefined;
     // A doubled or missing first letter is our own repaste, not other input:
@@ -470,7 +870,8 @@ function hookEvent(live: Live, row: Record<string, unknown>): void {
     if (
       live.pending &&
       (interactivePromptMatches(live.pending.text, row.prompt) ||
-        interactivePromptNearlyMatches(live.pending.text, row.prompt))
+        interactivePromptNearlyMatches(live.pending.text, row.prompt) ||
+        interactivePromptRewritten(live.pending.text, row.prompt))
     ) {
       if (!live.pending.accepted) {
         live.pending.accepted = true;
@@ -482,7 +883,10 @@ function hookEvent(live: Live, row: Record<string, unknown>): void {
         });
       }
     } else {
-      if (live.pending)
+      // Fork (L-572): our message was already accepted, so a new prompt only
+      // means that its turn is over. Nothing was lost; don't lock the chat.
+      if (live.pending?.accepted) complete(live);
+      else if (live.pending)
         fail(
           live,
           "The CLI accepted different input. Review the terminal before resending.",
@@ -495,6 +899,20 @@ function hookEvent(live: Live, row: Record<string, unknown>): void {
         nativeId: live.binding.nativeId,
       });
     }
+  }
+  if (event === "MessageDisplay" || event === "PreToolUse" || isToolEnd(row))
+    liveRow(live, row);
+  if (event === "PostModelSwitch" && row.source === "auto") {
+    const from = modelName(row.from_model);
+    const to = modelName(row.to_model);
+    if (to)
+      emit(live, {
+        type: "status",
+        key: "claude-model-switch",
+        text: from
+          ? `Claude Code switched models by itself: ${from} → ${to}`
+          : `Claude Code switched models by itself, to ${to}`,
+      });
   }
   if (
     (event === "PermissionRequest" ||
@@ -600,7 +1018,10 @@ function hookEvent(live: Live, row: Record<string, unknown>): void {
   }
   // PostCompact ends only a /compact turn. An auto-compact fires it mid-turn,
   // and Claude keeps working after it (fork, L-121).
-  if (
+  if (event === "Stop" && live.noteFirst) {
+    // The reply to a background note ended; ours has not started yet.
+    live.noteFirst = false;
+  } else if (
     event === "Stop" ||
     (event === "PostCompact" && live.pending?.compact)
   ) {
@@ -610,6 +1031,17 @@ function hookEvent(live: Live, row: Record<string, unknown>): void {
       event === "Stop" && typeof row.last_assistant_message === "string"
         ? row.last_assistant_message.trim() || undefined
         : undefined;
+  }
+  // Fork (L-556): an interrupted turn has no Stop hook, so the chat waited
+  // forever. Its last records still reach the transcript, so it settles like a
+  // stopped one. After a Stop the turn has already ended.
+  if (
+    event === "Interrupt" &&
+    !live.stopping &&
+    (live.pending?.accepted || live.external)
+  ) {
+    settleInterrupt(live, "settling");
+    emit(live, { type: "status", text: interruptText(row) });
   }
   if (event === "StopFailure")
     failTurn(
@@ -667,12 +1099,17 @@ async function poll(live: Live): Promise<void> {
               : "";
         if (interactiveTaskNotification(text) === live.continuation) {
           if (live.pending?.accepted) complete(live);
-          live.background.delete(`task:${live.continuation}`);
-          syncBackground(live);
+          if (interactiveTaskEnded(text)) {
+            live.background.delete(`task:${live.continuation}`);
+            syncBackground(live);
+          }
           live.continuation = undefined;
           live.transcript = newTranscriptState();
+          releaseHeld(live);
         }
       }
+      if (row && live.interrupted && isInterruptNote(row))
+        settleInterrupt(live, "confirmed");
       // Claude's own notice after a failed request (usage limit, overload):
       // model "<synthetic>", no Stop hook follows. StopFailure has already
       // ended the turn, so show it as an error, not as a new turn (L-124).
@@ -709,15 +1146,7 @@ async function poll(live: Live): Promise<void> {
         !live.seenMessages.has(row.uuid)
       ) {
         live.seenMessages.add(row.uuid);
-        if (!live.pending && !live.external) {
-          live.external = `interactive:${live.binding.nativeId}:${row.uuid}`;
-          live.onEvent({
-            type: "externalTurn.started",
-            turnId: live.external,
-            text: "",
-            nativeId: live.binding.nativeId,
-          });
-        }
+        if (!live.pending && !live.external) startExternal(live, row.uuid);
       }
       if (row?.type === "assistant" && !row.isSidechain) {
         const content = asRecord(row.message)?.content;
@@ -730,7 +1159,12 @@ async function poll(live: Live): Promise<void> {
           });
       }
       for (const event of interactiveTranscriptEvents(line, live.transcript))
-        emit(live, event);
+        emit(
+          live,
+          event.type === "context" && live.contextWindow
+            ? { ...event, window: live.contextWindow }
+            : event,
+        );
     }
     live.sequence = result.sequence;
     // Let final JSONL writes settle after Stop, including multi-page tool results.
@@ -877,6 +1311,7 @@ async function ensureLive(
       sameProjectAndAccount(live.key, key)
     ) {
       live.onEvent = input.onEvent;
+      resendBackground(live);
       emit(live, {
         type: "status",
         text: `${backgroundBlocker(live)} so this message was sent with the settings it is running on (${launchSummary(live.key)}). Your new model, effort or permission settings apply to the first message after it finishes.`,
@@ -884,7 +1319,7 @@ async function ensureLive(
       return { live, launched: false };
     }
     if (!otherwiseIdle || waitingOnBackground) {
-      throw new HarnessNeedsAttentionError(
+      throw new PromptNotSentError(
         waitingOnBackground
           ? `${backgroundBlocker(live)} and changing the project or account restarts Claude, which would end it. Wait for it to finish, or stop it first. No prompt was sent.`
           : "Claude is still busy (a reply, a question or the native terminal), and changing the model, effort or permissions restarts it. Wait until it is idle, or send without changing them. No prompt was sent.",
@@ -899,8 +1334,29 @@ async function ensureLive(
     checkEpoch(input.sessionId, epoch);
     live = undefined;
   }
+  // Fork (L-517): MCP servers changed in Settings since this Claude started.
+  // Restart it on the same conversation when it is fully idle; while it is
+  // busy or has background tasks, send on the running Claude instead and
+  // restart at the first idle message.
+  if (live && live.mcpGeneration !== claudeMcpGeneration()) {
+    const idle =
+      !live.pending &&
+      !live.external &&
+      !live.approvals.size &&
+      live.phase === "ready" &&
+      !live.terminal.owner &&
+      live.terminal.ready() &&
+      live.background.size === 0 &&
+      !live.uncertainBackground;
+    if (idle) {
+      await stopInteractiveClaude(input.sessionId, true);
+      checkEpoch(input.sessionId, epoch);
+      live = undefined;
+    }
+  }
   if (live) {
     live.onEvent = input.onEvent;
+    resendBackground(live);
     return { live, launched: false };
   }
   if (hasHeadlessChildBackend() || !isTauri())
@@ -952,6 +1408,7 @@ async function ensureLive(
     id: input.sessionId,
     binding: nextBinding,
     key,
+    mcpGeneration: claudeMcpGeneration(),
     terminal,
     stopped: false,
     phase: "starting",
@@ -968,8 +1425,12 @@ async function ensureLive(
     uncertainBackground: false,
     shownBackground: new Map(),
     shownBackgroundKey: "",
+    backgroundCommands: new Map(),
+    agentCalls: new Map(),
+    shownAgents: new Set(),
     seenMessages: new Set(),
     lastParkCheck: 0,
+    held: [],
   };
   lives.set(input.sessionId, live);
   stoppedDiagnostics.delete(input.sessionId);
@@ -1041,25 +1502,42 @@ export async function sendInteractiveClaude(
       { ...input, text: input.text.replace(/\r\n?/g, "\n") },
       epoch,
     );
+  // Fork (L-489): pasted errors can carry a stray control byte (SQLite's
+  // busy code printed raw). It would act as a key press in the terminal, so
+  // drop it and send the rest instead of refusing the whole message.
+  if (CONTROL_CHARS.test(input.text))
+    return sendInteractiveClaude(
+      { ...input, text: withoutControlChars(input.text) },
+      epoch,
+    );
   if (input.fork?.forkPoint)
     throw new NativeForkError(
       "Interactive Claude only forks full native history. Use copied context for a selected earlier turn. No prompt was sent.",
     );
   // Fork (L-467): Tasks mode and Operator work here (the terminal gets the
   // app CLI key); orchestration leads and private chats still need Structured.
-  if (input.ephemeral || input.leadsAgents) {
+  // L-543: say which of the two it is. A private chat can't be Interactive
+  // because the claude CLI always saves the conversation to disk (it only
+  // skips that in print mode). An orchestration lead needs the run's control
+  // key and hidden worker-result turns, which the terminal does not have yet.
+  if (input.ephemeral) {
     throw new Error(
-      "Interactive mode needs native transcript storage. Use Structured for orchestration turns. No prompt was sent.",
+      "Private chats can't run Interactive: Claude's terminal always saves the conversation to disk. Switch this chat to Structured. No prompt was sent.",
     );
   }
+  if (input.leadsAgents) {
+    throw new Error(
+      "An orchestration lead can't run Interactive yet. Switch this chat to Structured to lead the run; the agents it starts can still use any provider. No prompt was sent.",
+    );
+  }
+  if (!input.text.trim())
+    throw new Error("There's nothing to send. No prompt was sent.");
   if (
-    !input.text.trim() ||
     (input.text.trimStart().startsWith("/") &&
-      input.text.trim() !== "/compact") ||
-    /[\x00-\x08\x0b-\x1f\x7f]/.test(input.text)
+      input.text.trim() !== "/compact")
   ) {
     throw new Error(
-      "Use the native terminal for slash commands and control characters. No prompt was sent.",
+      "Use the native terminal for slash commands. No prompt was sent.",
     );
   }
   const submissionId = input.diagnostic?.submissionId ?? crypto.randomUUID();
@@ -1075,6 +1553,8 @@ export async function sendInteractiveClaude(
     canLaunchWithPrompt(launchText)
       ? newTurn(launchText, false, input.onAccepted)
       : undefined;
+  await clearFault(input.sessionId);
+  checkEpoch(input.sessionId, epoch);
   const { live, launched } = await ensureLive(
     input,
     epoch,
@@ -1089,13 +1569,7 @@ export async function sendInteractiveClaude(
   if (launched && launch) {
     const { pending } = launch;
     wakePoll(live);
-    pending.timer = setTimeout(() => {
-      if (live.pending === pending && !pending.accepted)
-        fail(
-          live,
-          "Claude has not picked up this message yet. Open the model picker → Open native terminal: a dialog may be waiting (a new account first asks whether to trust this folder). Once it is answered Claude sends the message itself, so do not resend it.",
-        );
-    }, LAUNCH_ACCEPT_TIMEOUT_MS);
+    void watchLaunch(live, pending);
     await launch.done;
     return;
   }
@@ -1103,7 +1577,7 @@ export async function sendInteractiveClaude(
   if (live.fault)
     throw live.terminal.stopped
       ? faultError(live)
-      : new HarnessNeedsAttentionError(
+      : new PromptNotSentError(
           `${live.fault} Open the model picker → Open native terminal, check it, then use Return to chat once its prompt is empty (or Stop Claude). No prompt was sent.`,
         );
   const deadline = Date.now() + 20000;
@@ -1164,13 +1638,13 @@ export async function sendInteractiveClaude(
             : reason === "native-dialog" || snapshot.terminal.dialogOnScreen
               ? "Claude is showing a native menu or setup dialog (a new account first asks whether to trust this folder)."
               : "Hari could not recognize Claude's empty input prompt.";
-    throw new HarnessNeedsAttentionError(
+    throw new PromptNotSentError(
       `${explanation} Open the model picker → Open native terminal. Use Return to chat once its prompt is empty; if it is already empty, Copy diagnostics there. No prompt was sent.`,
     );
   }
   const compact = input.text.trim() === "/compact";
   if (compact && (live.background.size || live.uncertainBackground))
-    throw new HarnessNeedsAttentionError(
+    throw new PromptNotSentError(
       "Wait for background work to finish before compacting. No command was sent.",
     );
   // The native input editor expands pasted tabs to four spaces before its hook.
@@ -1214,7 +1688,7 @@ export async function sendInteractiveClaude(
         identity: live.binding.nativeId,
         state: JSON.stringify(snapshot),
       });
-      throw new HarnessNeedsAttentionError(
+      throw new PromptNotSentError(
         "Claude changed state while saving attachments. No prompt was sent.",
       );
     }
@@ -1255,25 +1729,20 @@ export async function sendInteractiveClaude(
       await submit("abort");
       live.pending = undefined;
       pending.reject(
-        new HarnessNeedsAttentionError(
+        new PromptNotSentError(
           "Claude did not receive this message: its prompt stayed empty, so nothing was sent. Send it again.",
         ),
       );
     } else if (outcome === "unknown") {
       fail(
         live,
-        "Prompt delivery is unconfirmed: Claude's prompt never showed the message, so Enter was not pressed. Review the native terminal before resending.",
+        "Prompt delivery is unconfirmed: Claude's prompt never showed the message, so Enter was not pressed and nothing was sent. Send it again.",
+        true,
       );
     } else if (outcome === "shown") {
       await submit("enter");
       if (!pending.accepted && live.pending === pending) {
-        pending.timer = setTimeout(() => {
-          if (live.pending === pending && !pending.accepted)
-            fail(
-              live,
-              "Prompt delivery is unconfirmed. Review the native terminal; this message will not be resent automatically.",
-            );
-        }, 15000);
+        watchDelivery(live, pending);
       }
     }
   } catch (error) {
@@ -1288,6 +1757,72 @@ export async function sendInteractiveClaude(
   if (outcome === "shown")
     await retryEnter(live, pending, text, paste, () => submit("enter"));
   await done;
+}
+
+/**
+ * Fork (L-584): an earlier send's fault no longer blocks the next one when
+ * nothing can go wrong. With Claude idle at an empty prompt this is what Return
+ * to chat does (the backend checks its own phase too). A message that was pasted
+ * but never submitted still sits in the prompt: restart Claude on the same
+ * conversation to drop it, unless that would end running work or someone has
+ * typed there. Anything else stays blocked for a look at the terminal.
+ */
+async function clearFault(id: string): Promise<void> {
+  const live = lives.get(id);
+  if (!live?.fault || live.stopped || live.terminal.stopped) return;
+  if (live.pending || live.terminal.writing) return;
+  if (live.terminal.ready()) {
+    await returnInteractiveClaudeToChat(id).catch(() => undefined);
+    return;
+  }
+  if (
+    live.unsentDraft &&
+    !live.background.size &&
+    !live.uncertainBackground &&
+    !live.approvals.size &&
+    live.terminal.inspect().inputAgeMs == null
+  )
+    await stopInteractiveClaude(id, true);
+}
+
+/** Reports a submitted prompt that Claude never confirmed. */
+function watchDelivery(live: Live, pending: Pending): void {
+  pending.timer = setTimeout(() => {
+    if (live.pending !== pending || pending.accepted) return;
+    // Queued behind Claude's reply to a background note (L-572): wait on.
+    if (live.noteFirst) watchDelivery(live, pending);
+    else
+      fail(
+        live,
+        "Prompt delivery is unconfirmed. Review the native terminal; this message will not be resent automatically.",
+      );
+  }, 15000);
+}
+
+/**
+ * Waits for Claude to submit its launch prompt. A menu of its own can hold the
+ * prompt back; the chat asks it, and the time to answer does not count.
+ */
+async function watchLaunch(live: Live, pending: Pending): Promise<void> {
+  const waiting = (): boolean =>
+    live.pending === pending && !pending.accepted && !live.stopped;
+  const asked: NativeMenu[] = [];
+  let deadline = Date.now() + LAUNCH_ACCEPT_TIMEOUT_MS;
+  while (waiting() && Date.now() < deadline) {
+    await pause(MENU_CHECK_MS);
+    if (!waiting()) return;
+    // Someone typing in the terminal is already answering there.
+    const menu = live.terminal.owner ? null : live.terminal.menu();
+    if (!menu || asked.some((seen) => sameNativeMenu(seen, menu))) continue;
+    asked.push(menu);
+    if ((await askNativeMenu(live, menu)) === "skipped") break;
+    deadline = Date.now() + LAUNCH_AFTER_MENU_MS;
+  }
+  if (waiting())
+    fail(
+      live,
+      "Claude has not picked up this message yet. Open the model picker → Open native terminal: a dialog may be waiting (a new account first asks whether to trust this folder). Once it is answered Claude sends the message itself, so do not resend it.",
+    );
 }
 
 /** A prompt in flight and the promise its turn settles. */
@@ -1319,6 +1854,8 @@ function newTurn(
 
 /** How long a launch prompt may wait for Claude to submit it (a startup dialog holds it). */
 const LAUNCH_ACCEPT_TIMEOUT_MS = 45_000;
+/** After an answer Claude may first summarize the whole conversation. */
+const LAUNCH_AFTER_MENU_MS = 5 * 60_000;
 /** Longest wait for Claude to draw a paste; a resumed chat can stall seconds after it mounts. */
 const PASTE_SHOWN_TIMEOUT_MS = 20_000;
 /** Output this long after a paste is Claude's own drawing, not ConPTY's instant echo. */
@@ -1338,6 +1875,24 @@ type PasteSettle = "quiet" | "noisy";
 
 /** Whether the latest paste's native output stayed noisy; repaste updates it. */
 type PasteWatch = { noisy: boolean };
+
+/**
+ * What Claude's prompt box holds, and whether that is the pasted `text`. A
+ * draft taller than the screen has no box to read, so its rows are compared
+ * with the text instead (L-584).
+ */
+function readDraft(
+  live: Live,
+  text: string,
+): { draft: string | null; showsPaste: boolean } {
+  const draft = live.terminal.composer();
+  if (draft != null)
+    return { draft, showsPaste: composerShowsPaste(draft, text) };
+  const tail = live.terminal.draftTail();
+  return tail && draftTailShowsPaste(tail, text)
+    ? { draft: tail.join("\n"), showsPaste: true }
+    : { draft: null, showsPaste: false };
+}
 
 /** Track how long the prompt's draft text has stayed the same. */
 function draftHold(): (draft: string | null) => number {
@@ -1378,13 +1933,12 @@ async function awaitPasteShown(
     if (live.stopped || live.terminal.stopped || live.terminal.owner)
       return "unknown";
     const screen = live.terminal.inspect();
-    const draft = live.terminal.composer();
+    const { draft, showsPaste } = readDraft(live, text);
     const age = screen.pendingParses ? 0 : (screen.outputAgeMs ?? 0);
     const redrawn =
       screen.outputAgeMs != null &&
       Date.now() - screen.outputAgeMs >= pastedAt + PASTE_ECHO_MS;
     const held = heldFor(draft);
-    const showsPaste = draft != null && composerShowsPaste(draft, text);
     if (showsPaste && age >= 300) return "shown";
     if (showsPaste && paste.noisy && held >= SCREEN_QUIET_MS) return "shown";
     if (draft === "" && redrawn && age >= SCREEN_QUIET_MS) {
@@ -1424,7 +1978,7 @@ async function retryEnter(
     )
       return;
     const screen = live.terminal.inspect();
-    const draft = live.terminal.composer();
+    const { draft, showsPaste } = readDraft(live, text);
     const held = heldFor(draft);
     // Noisy output never goes quiet: a draft that holds still stands in (L-133).
     const settled = paste.noisy
@@ -1433,8 +1987,7 @@ async function retryEnter(
     if (
       Date.now() - enteredAt < ENTER_RETRY_MS ||
       !settled ||
-      draft == null ||
-      !composerShowsPaste(draft, text)
+      !showsPaste
     )
       continue;
     try {
@@ -1454,6 +2007,10 @@ export async function replyInteractiveClaude(
   reply?: UserQuestionReply,
 ): Promise<void> {
   const live = lives.get(id);
+  if (live?.menu?.requestId === requestId) {
+    if (decision !== "terminal") await answerNativeMenu(live, live.menu, reply);
+    return;
+  }
   const row = live?.approvals.get(requestId);
   if (!live || !row) return;
   wakePoll(live);
@@ -1516,6 +2073,7 @@ export async function returnInteractiveClaudeToChat(id: string): Promise<void> {
   await live.terminal.reclaim();
   live.phase = "ready";
   live.fault = undefined;
+  live.unsentDraft = false;
   // Observation stops after a poll failure; returning restarts it.
   wakePoll(live);
 }
@@ -1576,6 +2134,31 @@ export async function forgetInteractiveClaude(id: string): Promise<void> {
   if (lives.has(id)) await stopInteractiveClaude(id);
   bindings.delete(id);
   stoppedDiagnostics.delete(id);
+}
+
+/**
+ * Fork (L-490): ends a background task's process on this computer, like
+ * Claude desktop's stop, with no prompt and no tokens. False when it can't be
+ * matched to exactly one process under this chat's Claude; the caller then
+ * asks Claude as before.
+ */
+export async function stopInteractiveBackgroundTask(
+  id: string,
+  task: string,
+): Promise<boolean> {
+  const live = lives.get(id);
+  if (!live || live.stopped || !isTauri()) return false;
+  const key = [...live.shownBackground].find(([, label]) => label === task)?.[0];
+  const command = key ? live.backgroundCommands.get(key) : undefined;
+  if (!key || !command) return false;
+  const stopped = await invoke<boolean>("claude_interactive_stop_background", {
+    sessionId: id,
+    command,
+  }).catch(() => false);
+  if (!stopped) return false;
+  live.background.delete(key);
+  syncBackground(live);
+  return true;
 }
 
 export function rejectInteractiveSteer(): never {

@@ -42,7 +42,7 @@ const {
   respondClaudeApproval,
   respondClaudeQuestion,
   setClaudeMcpServerResolver,
-  forgetClaudeOffServers,
+  noteClaudeMcpChanged,
   restoreClaudeTaskLists,
   sendClaudeTurn,
   forgetClaudeSession,
@@ -120,6 +120,7 @@ async function startTurn(
     text?: string;
     fork?: NativeForkRequest;
     initialSessionId?: string;
+    researchOnly?: boolean;
   } = {},
 ) {
   const events: HarnessEvent[] = [];
@@ -134,6 +135,7 @@ async function startTurn(
     model: options.model ?? "claude:claude-sonnet-5",
     modelSettings: options.modelSettings ?? {},
     runtimeMode: options.runtimeMode ?? "supervised",
+    researchOnly: options.researchOnly,
     intent: options.intent,
     providerAccountId: options.providerAccountId,
     text: options.text ?? "explore the codebase",
@@ -1383,36 +1385,32 @@ describe("claude model switching", () => {
     await second;
   });
 
-  it("leaves Claude's own servers off and restarts on the same conversation when one switches on", async () => {
-    forgetClaudeOffServers();
-    let off = ["aside", "tabularis"];
-    setClaudeMcpServerResolver(async () => ({
-      configured: ["aside", "tabularis"],
-      enabled: [],
-      off,
-    }));
+  it("leaves MCP choices to Claude's settings and restarts on the same conversation after a change", async () => {
     const first = await startTurn("s1");
     const settingsOf = (args: string[]) =>
       JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}") as Record<
         string,
         unknown
       >;
-    expect(settingsOf(spawned[0]!).deniedMcpServers).toEqual([
-      { serverName: "aside" },
-      { serverName: "tabularis" },
-    ]);
+    expect(settingsOf(spawned[0]!).deniedMcpServers).toBeUndefined();
     emit({ type: "result", subtype: "success", session_id: "sess_1" });
     await first.turn;
 
-    off = ["aside"];
-    forgetClaudeOffServers();
+    // No change: the next message reuses the running Claude.
+    const reuse = sendFollowup("s1");
+    await waitFor(
+      () => parse().filter((message) => message.type === "user").length === 2,
+      "reused prompt",
+    );
+    expect(spawned).toHaveLength(1);
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await reuse.turn;
+
+    noteClaudeMcpChanged();
     const userCount = parse().filter((message) => message.type === "user").length;
     const second = sendFollowup("s1");
     await waitFor(() => spawned.length === 2, "replacement Claude process");
     expect(spawned[1]).toEqual(expect.arrayContaining(["--resume", "sess_1"]));
-    expect(settingsOf(spawned[1]!).deniedMcpServers).toEqual([
-      { serverName: "aside" },
-    ]);
     emit({ type: "system", subtype: "init", session_id: "sess_1" });
     await waitFor(
       () =>
@@ -1421,7 +1419,6 @@ describe("claude model switching", () => {
     );
     emit({ type: "result", subtype: "success", session_id: "sess_1" });
     await second.turn;
-    forgetClaudeOffServers();
   });
 
   it("waits for the matching model response before sending the next user message", async () => {
@@ -1855,6 +1852,41 @@ describe("Claude session approvals", () => {
     expect(spawned[2]).not.toContain("--allowedTools");
     emit({ type: "result", subtype: "success", session_id: "sess_1" });
     await otherChat.turn;
+  });
+
+  it("decides a research-only session's requests without asking (L-583)", async () => {
+    const { events, turn } = await startTurn("s1", {
+      researchOnly: true,
+      runtimeMode: "full-access",
+      text: "see @/etc/passwd",
+    });
+    expect(spawned[0]).toEqual(expect.arrayContaining(["--permission-mode", "default"]));
+    expect(sent.join("\n")).not.toContain("@/etc/passwd");
+    const asks: [string, Record<string, unknown>, string][] = [
+      ["Read", { file_path: "/repo/shot.png" }, "allow"],
+      ["Read", { file_path: "/repo/../etc/passwd" }, "deny"],
+      ["WebFetch", { url: "https://a.b" }, "allow"],
+      ["Bash", { command: "ls" }, "deny"],
+      ["AskUserQuestion", { questions: [{ question: "Which?", options: [] }] }, "deny"],
+    ];
+    for (const [index, [tool_name, input]] of asks.entries())
+      emit({
+        type: "control_request",
+        request_id: `research_${index}`,
+        request: { subtype: "can_use_tool", tool_name, input },
+      });
+    const answer = (index: number): unknown =>
+      parse()
+        .map((message) => message.response as Record<string, unknown> | undefined)
+        .find((response) => response?.request_id === `research_${index}`)?.response;
+    await waitFor(() => asks.every((_, index) => answer(index)), "answers");
+    for (const [index, [tool, , behavior]] of asks.entries())
+      expect(answer(index), tool).toMatchObject({ behavior });
+    expect(
+      events.some(({ type }) => type === "approval.requested" || type === "question.asked"),
+    ).toBe(false);
+    emit({ type: "result", subtype: "success", session_id: "sess_1" });
+    await turn;
   });
 
   it("hides Claude's server option when configured names make the wildcard ambiguous", async () => {

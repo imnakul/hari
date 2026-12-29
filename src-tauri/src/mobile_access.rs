@@ -386,6 +386,88 @@ pub fn mobile_reply(window: Window, host: State<'_, MobileHost>, id: String, res
         }
     }
 }
+/// Fork (L-494): runs a phone method for the computer itself (a scheduled
+/// prompt): routed to the window that owns the project or session as a phone
+/// request would be, or to the main window when no window has published a
+/// catalog (phone access off). `command_id` makes a repeat a no-op there.
+pub(crate) async fn dispatch_local(
+    app: &AppHandle,
+    method: &str,
+    mut params: Value,
+    command_id: &str,
+) -> Result<Value, String> {
+    let host = app
+        .try_state::<MobileHost>()
+        .ok_or("Hari isn't ready to send yet")?;
+    let (id, receiver) = {
+        let mut inner = host
+            .inner
+            .lock()
+            .map_err(|_| "Hari isn't ready to send yet")?;
+        let entity = if method == "session.start" {
+            params["projectId"].as_str()
+        } else {
+            params["conversationId"].as_str()
+        }
+        .ok_or("Missing workspace item")?
+        .to_owned();
+        let owner = pick_owner(&inner.catalogs, method, &entity).or_else(|| {
+            let mut labels = app
+                .windows()
+                .into_keys()
+                .filter(|label| crate::window::is_workspace_window(label))
+                .collect::<Vec<_>>();
+            labels.sort();
+            labels
+                .iter()
+                .find(|label| *label == "main")
+                .or_else(|| labels.first())
+                .cloned()
+        });
+        let owner = owner.ok_or("No Hari window is open")?;
+        if method == "session.start" {
+            params["sessionId"] = json!(session_id(command_id));
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let (send, receive) = oneshot::channel();
+        inner.pending.insert(
+            id.clone(),
+            Pending {
+                window: owner.clone(),
+                reply: send,
+            },
+        );
+        if app
+            .emit_to(
+                owner.as_str(),
+                "hari-mobile-request",
+                json!({"id":id,"commandId":command_id,"method":method,"params":params}),
+            )
+            .is_err()
+        {
+            inner.pending.remove(&id);
+            return Err("Hari's window is unavailable".into());
+        }
+        (id, receive)
+    };
+    let response = tokio::time::timeout(Duration::from_secs(60), receiver).await;
+    host.inner
+        .lock()
+        .map_err(|_| "Mobile service unavailable")?
+        .pending
+        .remove(&id);
+    let response = response
+        .map_err(|_| "Hari's window did not answer")?
+        .map_err(|_| "Hari's window closed")?;
+    if response["ok"] == true {
+        Ok(response["result"].clone())
+    } else {
+        Err(response["error"]
+            .as_str()
+            .unwrap_or("Hari could not send it")
+            .into())
+    }
+}
 /// The owning window's next update for a watch. "busy" means the phone has not
 /// taken the last ones yet: keep the baseline and send again later.
 #[tauri::command]
@@ -668,6 +750,66 @@ fn pick_owner(catalogs: &HashMap<String, Value>, method: &str, entity: &str) -> 
         .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
         .map(|(window, _)| window.clone())
 }
+/// Fork (L-507): a phone request the window didn't answer in time. Asks the
+/// window for an immediate answer to tell a stuck request from a page that
+/// stopped running, reloads a stopped page (within crash recovery's limit),
+/// logs which to `mobile-bridge.log`, and says so to the phone.
+async fn stalled(app: &AppHandle, host: &MobileHost, method: &str, window: &str) -> String {
+    let alive = ping(app, host, window).await;
+    let reloaded = !alive && crate::webview_recovery::reload_stalled(app, window);
+    let outcome = if alive {
+        "the page answers, so the request is stuck in it"
+    } else if reloaded {
+        "the page didn't answer either; reloaded it"
+    } else {
+        "the page didn't answer either; not reloaded (reloaded too often lately)"
+    };
+    let line = format!("{method} to window {window}: no answer in 25 s; {outcome}");
+    eprintln!("hari: mobile bridge: {line}");
+    crate::webview_recovery::append_log(app, BRIDGE_LOG, &line);
+    if alive {
+        "Hari on your computer is still busy with this. Try again in a moment; if it keeps happening, restart Hari.".into()
+    } else if reloaded {
+        "Hari on your computer stopped responding, so it was reloaded. Try again in a few seconds."
+            .into()
+    } else {
+        "Hari on your computer isn't responding. Restart it on the computer, then try again.".into()
+    }
+}
+const BRIDGE_LOG: &str = "mobile-bridge.log";
+/// Asks `window` for an immediate answer; true when its script replied.
+async fn ping(app: &AppHandle, host: &MobileHost, window: &str) -> bool {
+    let id = uuid::Uuid::new_v4().to_string();
+    let (send, receive) = oneshot::channel();
+    match host.inner.lock() {
+        Ok(mut inner) => inner.pending.insert(
+            id.clone(),
+            Pending {
+                window: window.to_owned(),
+                reply: send,
+            },
+        ),
+        Err(_) => return false,
+    };
+    let sent = app
+        .emit_to(
+            window,
+            "hari-mobile-request",
+            json!({"id":id,"commandId":id,"method":PING,"params":{}}),
+        )
+        .is_ok();
+    let answered = sent
+        && matches!(
+            tokio::time::timeout(Duration::from_secs(5), receive).await,
+            Ok(Ok(_))
+        );
+    if let Ok(mut inner) = host.inner.lock() {
+        inner.pending.remove(&id);
+    }
+    answered
+}
+/// Answered by the page at once, before any other work (useMobileWorkspace).
+const PING: &str = "bridge.ping";
 fn session_id(command_id: &str) -> String {
     let digest = Sha256::digest(format!("hari-mobile/session:{command_id}"));
     let mut bytes = [0; 16];
@@ -776,6 +918,12 @@ async fn handle(
             catalog["bookmarks"] = json!(true);
             // Fork (Hari, L-356): the Share history limit can be set from the phone.
             catalog["shareLimit"] = json!(true);
+            // Fork (Hari, L-494): scheduled prompts.
+            catalog["schedules"] = json!(true);
+            // Fork (Hari, L-565): Learn syncs with the phone and answers for it.
+            catalog["learn"] = json!(true);
+            // Fork (Hari, L-579): Resources syncs with the phone and sends it files.
+            catalog["resources"] = json!(true);
             if let Some(links) = inner
                 .catalogs
                 .values()
@@ -792,6 +940,18 @@ async fn handle(
         }
         // Fork (Hari, L-279): Share's file pieces, read and written off the lock.
         if crate::mobile_share::handles(method) {
+            break 'locked Err(std::mem::take(&mut params));
+        }
+        // Fork (Hari, L-494): scheduled prompts, answered off the lock.
+        if crate::scheduled_prompts::handles(method) {
+            break 'locked Err(std::mem::take(&mut params));
+        }
+        // Fork (Hari, L-565): Learn's records, traded off the lock.
+        if crate::learn::handles(method) {
+            break 'locked Err(std::mem::take(&mut params));
+        }
+        // Fork (Hari, L-579): Resources' records and files, read off the lock.
+        if crate::resource_phone::handles(method) {
             break 'locked Err(std::mem::take(&mut params));
         }
         // Fork (Hari, L-280): the Computer screen, run off the lock.
@@ -859,6 +1019,8 @@ async fn handle(
             "session.terminal",
             "session.terminalKey",
             "session.terminalReturn",
+            // Fork (Hari, L-490): stop a background task from the phone.
+            "session.stopBackground",
             // Fork (Hari, L-239): Approve and Deny on the Live Update.
             "session.approve",
             // Fork (Hari, L-238): the queue strip above the phone's composer.
@@ -869,6 +1031,8 @@ async fn handle(
             "session.rename",
             "session.delete",
             "session.archive",
+            // Fork (Hari, L-565): feedback, discussion and new questions in Learn.
+            "learn.job",
         ]
         .contains(&method)
         {
@@ -898,14 +1062,22 @@ async fn handle(
             | "project.logo" => "project.changes",
             _ => method,
         };
-        let entity = if route == "session.start" || route == "project.changes" {
-            params["projectId"].as_str()
+        let owner = if method == "learn.job" {
+            // Learn belongs to no project: the window already on this job, else any.
+            crate::learn::job_window(&params["keys"])
+                .filter(|window| inner.catalogs.contains_key(window))
+                .or_else(|| inner.catalogs.keys().min().cloned())
+                .ok_or("Open Hari on your computer first")?
         } else {
-            params["conversationId"].as_str()
-        }
-        .ok_or("Missing workspace item")?;
-        let owner = pick_owner(&inner.catalogs, route, entity)
-            .ok_or("This workspace item is no longer available")?;
+            let entity = if route == "session.start" || route == "project.changes" {
+                params["projectId"].as_str()
+            } else {
+                params["conversationId"].as_str()
+            }
+            .ok_or("Missing workspace item")?;
+            pick_owner(&inner.catalogs, route, entity)
+                .ok_or("This workspace item is no longer available")?
+        };
         drop(catalog);
         let id = uuid::Uuid::new_v4().to_string();
         let command_id = request["id"]
@@ -935,7 +1107,7 @@ async fn handle(
             inner.pending.remove(&id);
             return Err("Desktop window is unavailable".into());
         }
-        Ok((id, receive))
+        Ok((id, receive, owner))
     };
     let receiver = match receiver {
         Ok(receiver) => receiver,
@@ -954,16 +1126,27 @@ async fn handle(
         Err(params) if crate::mobile_phone_usage::handles(method) => {
             return crate::mobile_phone_usage::handle(app, method, &params)
         }
+        Err(params) if crate::learn::handles(method) => {
+            return crate::learn::handle(app, params).await
+        }
+        Err(params) if crate::resource_phone::handles(method) => {
+            return crate::resource_phone::handle(app, method, params).await
+        }
+        Err(params) if crate::scheduled_prompts::handles(method) => {
+            return crate::scheduled_prompts::handle(app, method, params).await
+        }
         Err(params) if crate::mobile_bookmarks::handles(method) => {
             return crate::mobile_bookmarks::handle(app, method, params).await
         }
         Err(params) => return crate::mobile_tools::handle(app, method, params).await,
     };
-    let response = tokio::time::timeout(Duration::from_secs(25), receiver.1).await;
-    host.inner.lock().unwrap().pending.remove(&receiver.0);
-    let response = response
-        .map_err(|_| "Desktop window did not answer")?
-        .map_err(|_| "Desktop window closed")?;
+    let (request_id, receiver, owner) = receiver;
+    let response = tokio::time::timeout(Duration::from_secs(25), receiver).await;
+    host.inner.lock().unwrap().pending.remove(&request_id);
+    let response = match response {
+        Ok(answer) => answer.map_err(|_| "Desktop window closed")?,
+        Err(_) => return Err(stalled(app, host, method, &owner).await),
+    };
     if !host.gate.admits(peer) {
         return Err("Device revoked".into());
     }

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { structuredClaude } from "../../integrations/harness/providers/claude/claudeInteractiveProtocol";
 import type { ControlOutcome } from "../../features/orchestration/model/orchestration";
 import {
   newSession,
@@ -176,16 +177,18 @@ export function useSakhaHabits(host: SakhaHabitHost, enabled = true) {
       const record = findSakha(sakhaId);
       if (!habit || stopped || !record) return;
       const look = sakhaLook(record);
+      const base = newSession(
+        sakha.harness,
+        sakha.cwd,
+        sakha.model,
+        "full-access",
+        sakha.modelSettings,
+      );
       const run: Session = {
         // Nobody is watching a habit's run, so it cannot stop to ask before
         // each step. Anything the harness still asks goes to the user below.
-        ...newSession(
-          sakha.harness,
-          sakha.cwd,
-          sakha.model,
-          "full-access",
-          sakha.modelSettings,
-        ),
+        ...base,
+        modelSettings: structuredClaude(sakha.harness, base.modelSettings),
         title: `${look.name} · ${habit.name}`,
         ephemeral: true,
       };

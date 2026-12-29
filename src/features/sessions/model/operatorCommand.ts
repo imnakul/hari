@@ -1,5 +1,6 @@
 import type { BuiltinSkill } from "../../skills/model/skills";
-import type { Block } from "./session";
+import type { VisualMode } from "../../visual/model/visualAnswers";
+import type { Block, Session } from "./session";
 
 export const OPERATOR_COMMAND: BuiltinSkill = {
   kind: "builtin",
@@ -20,6 +21,20 @@ export const WHITEBOARD_COMMAND: BuiltinSkill = {
   name: "whiteboard",
   invocation: "whiteboard",
   description: "Draw the answer as a visual on a new Whiteboard sheet.",
+  scope: "builtin",
+  source: "hari",
+};
+
+/**
+ * Fork (L-535): `/resources` turns on app access like /operator and tells the
+ * agent how to search, read, save and update the Resources library. Aside's
+ * chats send through the same path, so it works there too.
+ */
+export const RESOURCES_COMMAND: BuiltinSkill = {
+  kind: "builtin",
+  name: "resources",
+  invocation: "resources",
+  description: "Find, read or save items in your Resources library.",
   scope: "builtin",
   source: "hari",
 };
@@ -56,14 +71,21 @@ export function consumeOperatorCommand(text: string): {
   matched: boolean;
   /** /whiteboard: app access plus the instruction to draw on the Whiteboard. */
   whiteboard: boolean;
+  /** /resources: app access plus the Resources library instructions (L-535). */
+  resources: boolean;
 } {
   // Keep the old spellings as unlisted aliases for existing drafts and threads.
-  const match = text.match(/^\s*\/(operator|sakha|hari|whiteboard)(?=\s|$)\s*/i);
-  if (!match) return { text, matched: false, whiteboard: false };
+  const match = text.match(
+    /^\s*\/(operator|sakha|hari|whiteboard|resources)(?=\s|$)\s*/i,
+  );
+  if (!match)
+    return { text, matched: false, whiteboard: false, resources: false };
+  const name = match[1]?.toLowerCase();
   return {
     text: text.slice(match[0].length),
     matched: true,
-    whiteboard: match[1]?.toLowerCase() === WHITEBOARD_COMMAND.name,
+    whiteboard: name === WHITEBOARD_COMMAND.name,
+    resources: name === RESOURCES_COMMAND.name,
   };
 }
 
@@ -99,13 +121,36 @@ export function tasksEnabledInThread(blocks: Block[]): boolean {
   return enabled;
 }
 
-/** Fork (L-478): whether the latest `visualAccess` marker of the chat switched Visual answers on. */
-export function visualEnabledInThread(blocks: Block[]): boolean {
-  let enabled = false;
-  for (const block of blocks)
-    if (block.role === "system" && typeof block.visualAccess === "boolean")
-      enabled = block.visualAccess;
-  return enabled;
+/**
+ * Fork (L-478, L-575): the Visual answers mode of a chat. The latest marker
+ * wins: `visuals` on the first message or on a later switch, or the on/off
+ * marker of older chats. Until its first message a chat follows the choice made
+ * in its composer, or else `fallback` (the default for new chats). A chat that
+ * was already going without a marker stays off.
+ */
+export function visualModeInThread(
+  session: Pick<Session, "blocks" | "visualChoice" | "providerSessionId">,
+  fallback: VisualMode,
+): VisualMode {
+  let mode: VisualMode | null = null;
+  for (const block of session.blocks) {
+    if (block.visuals) mode = block.visuals;
+    else if (block.role === "system" && typeof block.visualAccess === "boolean")
+      mode = block.visualAccess ? "on" : "off";
+  }
+  if (mode) return mode;
+  if (visualThreadStarted(session)) return "off";
+  return session.visualChoice ?? fallback;
+}
+
+/** Whether the chat has had a turn, here or natively before it was opened here. */
+export function visualThreadStarted(
+  session: Pick<Session, "blocks" | "providerSessionId">,
+): boolean {
+  return (
+    !!session.providerSessionId ||
+    session.blocks.some((block) => block.role === "user" && !block.draft)
+  );
 }
 
 export function operatorEnabledInThread(blocks: Block[]): boolean {

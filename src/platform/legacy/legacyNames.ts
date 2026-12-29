@@ -1,5 +1,5 @@
 /**
- * Fork (Hari, L-489): the names that builds released under the app's former
+ * Fork (Hari, L-592): the names that builds released under the app's former
  * name stored, and how they map to Hari's. Used once, to bring localStorage
  * from such a build over (see `importLegacyStorage.ts`).
  *
@@ -91,6 +91,13 @@ export function isLegacyToken(text: string): boolean {
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
+/** A project's label that is just its folder's name: the folder keeps it. */
+function isFolderLabel(key: string, value: Json): boolean {
+  if (typeof value !== "string" || !/[\\/]/.test(key)) return false;
+  const folder = key.split(/[\\/]/).filter(Boolean).pop();
+  return folder !== undefined && folder.toLowerCase() === value.toLowerCase();
+}
+
 function renameJson(value: Json): Json {
   if (typeof value === "string") return renameLegacyValue(value);
   if (Array.isArray(value)) return value.map(renameJson);
@@ -99,7 +106,9 @@ function renameJson(value: Json): Json {
     for (const [key, item] of Object.entries(value)) {
       const renamed = isLegacyToken(key) ? renameLegacyName(key) : key;
       // A key already in its new form wins over a renamed one.
-      if (!(renamed in next) || renamed === key) next[renamed] = renameJson(item);
+      if (!(renamed in next) || renamed === key) {
+        next[renamed] = isFolderLabel(key, item) ? item : renameJson(item);
+      }
     }
     return next;
   }

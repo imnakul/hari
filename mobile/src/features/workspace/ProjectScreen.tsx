@@ -1,5 +1,8 @@
 import { UsageLimitCard } from "@/features/sessions/UsageLimitCard";
 import { QueueStrip } from "@/features/sessions/QueueStrip";
+import { OutboxStrip } from "@/features/sessions/OutboxStrip";
+import { enqueueMessage } from "@/features/sessions/outbox";
+import { useConnection } from "@/features/connection/ConnectionProvider";
 import { PinnedStrip } from "@/features/sessions/PinnedStrip";
 import { router, Stack, useIsFocused } from "expo-router";
 import {
@@ -50,6 +53,7 @@ import {
 } from "@/features/sessions/activityStore";
 import { SessionContent, SessionScreen } from "@/features/sessions/SessionScreen";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
+import { sessionCardTitle } from "@/features/sessions/sessionTitle";
 import {
   SessionTitle,
   SessionToolbar,
@@ -107,6 +111,7 @@ export function ProjectScreen({
   title?: string;
 }) {
   const { startSession, sendMessage, stop } = useWorkspace();
+  const desktop = useConnection().pairing?.desktop.fingerprint;
   const [openAfterStarting] = useOpenSessionAfterStarting();
   const colors = useColors();
   const drawer = useDrawerActions();
@@ -331,7 +336,7 @@ export function ProjectScreen({
 
   const sessionTitle = sessionId ? (
     <SessionTitle
-      title={session?.title ?? title ?? "Session"}
+      title={(session && sessionCardTitle(session).text) || title || "Session"}
       subtitle={[project.name, branch].filter(Boolean).join(" · ")}
       onClose={sheet ? () => router.back() : undefined}
     />
@@ -395,6 +400,8 @@ export function ProjectScreen({
           {sessionId && conversation.queue ? (
             <QueueStrip key={`queue:${sessionId}`} conversationId={sessionId} queue={conversation.queue} />
           ) : null}
+          {/* Fork (Hari, L-505): what waits on the phone for the computer. */}
+          {sessionId ? <OutboxStrip key={`outbox:${sessionId}`} conversationId={sessionId} /> : null}
           <Composer
             key={sessionId ?? project.id}
             draftKey={sessionId ? `session:${sessionId}` : `new:${project.id}`}
@@ -417,11 +424,22 @@ export function ProjectScreen({
             {...(sessionId
               ? {
                   busy: conversation.busy,
+                  // Fork (Hari, L-577): options tapped in the latest reply.
+                  picksFor: conversation.busy || conversation.question ? undefined : sessionId,
                   onStop: () => stop(sessionId),
                   onSend: (text: string, attachments: Attachment[]) => {
                     markStartedHere(sessionId);
                     return sendMessage(sessionId, text, attachments);
                   },
+                  // Fork (Hari, L-505): kept for the computer while it is away.
+                  ...(desktop
+                    ? {
+                        onQueue: (text: string, attachments: Attachment[]) =>
+                          enqueueMessage(desktop, sessionId, text, attachments),
+                      }
+                    : {}),
+                  // Fork (Hari, L-511): only informs, so it folds while typing.
+                  foldContext: true,
                   workspace: chats ? undefined : (
                     <WorkspaceLine
                       current={!worktreePath}
@@ -499,7 +517,7 @@ export function ProjectScreen({
             sessionId={sessionId}
             projectId={project.id}
             projectPath={project.path}
-            sessionTitle={session?.title}
+            sessionTitle={session && sessionCardTitle(session).text}
             worktreePath={worktreePath}
             busy={conversation.busy}
             failed={!!conversation.error}

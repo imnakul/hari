@@ -102,6 +102,7 @@ function buildConfig(config, variant) {
       "./plugins/with-system-bars",
       "./plugins/with-live-update-permissions",
       "./plugins/with-hari-shortcuts",
+      "./plugins/with-main-activity-config-changes",
     ],
     // Updates come as whole APKs from GitHub releases, not Expo's update service.
     updates: { enabled: false },

@@ -55,6 +55,8 @@ export type QuickLaunch = {
   /** Sakha's visibility preference, captured before creating the session. */
   sidebarHidden?: boolean;
   prompt: string;
+  /** Fork (L-567): the notes already written into `prompt`, for the task's card. */
+  sharedNotes?: string[];
   /** Create an unsent user draft instead of starting an agent turn. */
   draft?: boolean;
   /** Turn mode picked with a leading composer command. */
@@ -64,6 +66,8 @@ export type QuickLaunch = {
   /** Missing means the harness default, resolved by the workspace. */
   model?: string;
   modelSettings?: Record<string, string>;
+  /** Fork (L-543): the provider account to run on; missing means the project's selected account. */
+  providerAccountId?: string;
   runtimeMode?: RuntimeMode;
   /** Explicit Local/Remote choice from the quick composer; no provider starts here. */
   remoteControl?: boolean;

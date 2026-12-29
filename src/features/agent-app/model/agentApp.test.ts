@@ -13,6 +13,7 @@ import type { Note } from "../../notes";
 import type { Artifact } from "../../artifacts/artifacts";
 import type { Worktree } from "../../source-control/model/worktrees";
 import { handleAgentApp, notePreview, canAccessAgentAppProject, type AgentAppHost } from "./agentApp";
+import { saveProviderAccount } from "../../providers/model/providerAccounts";
 
 vi.mock("../../../integrations/harness/core/availability", () => ({
   isHarnessAvailable: (id: string) => id === "codex" || id === "claude",
@@ -136,7 +137,7 @@ describe("agent app commands", () => {
       });
       for (const draft of [false, true]) {
         await handleAgentApp(source, `launch-${draft}`, "sessions.start", {
-          prompt: "Review the project",
+          effort: "medium", prompt: "Review the project",
           draft,
           notifyOnComplete: false,
         }, host);
@@ -167,7 +168,7 @@ describe("agent app commands", () => {
       showStartedSessionsInSidebar: false,
     });
     await handleAgentApp(source, "habit-launch", "sessions.start", {
-      prompt: "Review the project",
+      effort: "medium", prompt: "Review the project",
       notifyOnComplete: false,
     }, host);
     expect(host.start).toHaveBeenCalledWith(
@@ -187,7 +188,7 @@ describe("agent app commands", () => {
     });
     for (const request of ["first", "second"])
       await handleAgentApp(source, request, "sessions.start", {
-        prompt: "Review the project",
+        effort: "medium", prompt: "Review the project",
         notifyOnComplete: false,
       }, host);
     expect(loadSessionFolders(source.cwd)).toEqual([
@@ -209,7 +210,7 @@ describe("agent app commands", () => {
       folder: { name: "Captain Jack", color: "#5b8def" },
     });
     await handleAgentApp(source, "hidden", "sessions.start", {
-      prompt: "Review the project",
+      effort: "medium", prompt: "Review the project",
       notifyOnComplete: false,
     }, host);
     expect(loadSessionFolders(source.cwd)).toEqual([]);
@@ -407,7 +408,7 @@ describe("agent app commands", () => {
         "monitored",
         "sessions.start",
         {
-          prompt: "Review the API",
+          effort: "medium", prompt: "Review the API",
           ...(notifyOnComplete === undefined ? {} : { notifyOnComplete }),
         },
         host,
@@ -427,7 +428,7 @@ describe("agent app commands", () => {
       source,
       "ordinary",
       "sessions.start",
-      { prompt: "Review", notifyOnComplete: false },
+      { effort: "medium", prompt: "Review", notifyOnComplete: false },
       host,
     );
     expect(optedOut).not.toHaveProperty("notifyOnComplete");
@@ -444,7 +445,7 @@ describe("agent app commands", () => {
       source,
       "draft",
       "sessions.start",
-      { prompt: "Review the API", draft: true },
+      { effort: "medium", prompt: "Review the API", draft: true },
       host,
     );
     expect(result).toMatchObject({ submitted: false, draft: true });
@@ -462,7 +463,7 @@ describe("agent app commands", () => {
       source,
       "ordinary",
       "sessions.start",
-      { prompt: "Review the API" },
+      { effort: "medium", prompt: "Review the API" },
       host,
     );
     expect(result).not.toHaveProperty("notifyOnComplete");
@@ -509,7 +510,7 @@ describe("agent app commands", () => {
       source,
       "background",
       "sessions.start",
-      { prompt: "Review the API", ...options },
+      { effort: "medium", prompt: "Review the API", ...options },
       host,
     );
     expect(vi.mocked(host.start).mock.calls[0][0]).toMatchObject({
@@ -526,7 +527,7 @@ describe("agent app commands", () => {
       "monitored-split",
       "sessions.start",
       {
-        prompt: "Review",
+        effort: "medium", prompt: "Review",
         placement: "right",
       },
       host,
@@ -589,7 +590,7 @@ describe("agent app commands", () => {
         "draft-notify",
         "sessions.start",
         {
-          prompt: "Review",
+          effort: "medium", prompt: "Review",
           draft: true,
           notifyOnComplete: true,
         },
@@ -859,7 +860,7 @@ describe("agent app commands", () => {
     host.isSakha = () => true;
     host.sakhaOf = () => ({ id: "sakha", projects: [source.cwd, "/tmp/other"] });
     await handleAgentApp(source, "launch", "sessions.start", {
-      prompt: "Review the project",
+      effort: "medium", prompt: "Review the project",
       project,
       notifyOnComplete: false,
     }, host);
@@ -879,7 +880,7 @@ describe("agent app commands", () => {
       defaultRoot: "/tmp/other-worktrees",
     });
     await handleAgentApp(source, "launch", "sessions.start", {
-      prompt: "Review the feature",
+      effort: "medium", prompt: "Review the feature",
       project: "/tmp/other",
       worktreeCwd: chosen,
       notifyOnComplete: false,
@@ -1578,13 +1579,101 @@ describe("Sakha-started Claude sessions run Interactive (L-382)", () => {
       source,
       "r4",
       "sessions.start",
-      { prompt: "Go", harness: "codex", model: "codex:test" },
+      { effort: "medium", prompt: "Go", harness: "codex", model: "codex:test" },
       host,
     );
     expect(
       vi.mocked(host.start).mock.calls[0][0].modelSettings?.claudeExecution,
     ).toBeUndefined();
     expect(result).not.toHaveProperty("claudeExecution");
+  });
+
+  describe("account and claudeExecution (L-543)", () => {
+    function workAccount(): void {
+      saveProviderAccount({ id: "account-work", provider: "claude", label: "Work" });
+    }
+
+    it("starts an Interactive Claude chat on another account, by name", async () => {
+      workAccount();
+      const { source, host } = sakhaFixture();
+      host.isSakha = () => false;
+      const result = await handleAgentApp(
+        source,
+        "a1",
+        "sessions.start",
+        { ...startArgs, account: "work", claudeExecution: "interactive" },
+        host,
+      );
+      const launch = vi.mocked(host.start).mock.calls[0][0];
+      expect(launch.providerAccountId).toBe("account-work");
+      expect(launch.modelSettings?.claudeExecution).toBe("interactive");
+      expect(result).toMatchObject({ account: "account-work", claudeExecution: "interactive" });
+    });
+
+    it("accepts an account ID and leaves the account out when not asked", async () => {
+      workAccount();
+      const { source, host } = sakhaFixture();
+      host.isSakha = () => false;
+      await handleAgentApp(source, "a2", "sessions.start", { ...startArgs, account: "account-work" }, host);
+      await handleAgentApp(source, "a3", "sessions.start", startArgs, host);
+      expect(vi.mocked(host.start).mock.calls[0][0].providerAccountId).toBe("account-work");
+      expect(vi.mocked(host.start).mock.calls[1][0]).not.toHaveProperty("providerAccountId");
+    });
+
+    it("lists the accounts when the name is unknown", async () => {
+      workAccount();
+      const { source, host } = sakhaFixture();
+      await expect(
+        handleAgentApp(source, "a4", "sessions.start", { ...startArgs, account: "home" }, host),
+      ).rejects.toThrow('Unknown claude account "home". Use one of: "default"');
+      expect(host.start).not.toHaveBeenCalled();
+    });
+
+    it("lets an explicit structured win over a Sakha's Interactive default", async () => {
+      const { source, host } = sakhaFixture();
+      const result = await handleAgentApp(
+        source,
+        "a5",
+        "sessions.start",
+        { ...startArgs, claudeExecution: "structured" },
+        host,
+      );
+      expect(vi.mocked(host.start).mock.calls[0][0].modelSettings?.claudeExecution).toBe("structured");
+      expect(result).toMatchObject({ claudeExecution: "structured" });
+    });
+
+    it("refuses Interactive on a remote project and on other providers", async () => {
+      const { source, host } = sakhaFixture("remote://host/home/app");
+      await expect(
+        handleAgentApp(source, "a6", "sessions.start", { ...startArgs, claudeExecution: "interactive" }, host),
+      ).rejects.toThrow("Remote projects run Claude Structured");
+      await expect(
+        handleAgentApp(
+          source,
+          "a7",
+          "sessions.start",
+          { effort: "medium", prompt: "Go", harness: "codex", model: "codex:test", claudeExecution: "interactive" },
+          host,
+        ),
+      ).rejects.toThrow("claudeExecution applies only to harness claude");
+      await expect(
+        handleAgentApp(source, "a8", "sessions.start", { ...startArgs, claudeExecution: "fast" }, host),
+      ).rejects.toThrow("claudeExecution must be interactive or structured");
+    });
+
+    it("lists accounts and execution choices in models.list", async () => {
+      workAccount();
+      const { source, host } = sakhaFixture();
+      const result = (await handleAgentApp(source, "a9", "models.list", {}, host)) as {
+        harnesses: Array<{ id: string; accounts?: unknown; claudeExecution?: unknown }>;
+      };
+      const claude = result.harnesses.find((entry) => entry.id === "claude");
+      expect(claude?.accounts).toEqual([
+        { id: "default", name: "Default account" },
+        { id: "account-work", name: "Work" },
+      ]);
+      expect(claude?.claudeExecution).toEqual(["structured", "interactive"]);
+    });
   });
 
   it("still rejects an explicit claudeExecution setting (AC-D6)", async () => {
@@ -1616,6 +1705,20 @@ describe("Sakha-started Claude sessions run Interactive (L-382)", () => {
     ).resolves.toEqual({ ok: true });
     expect(read).toHaveBeenCalledTimes(1);
     await expect(handleAgentApp(source, "a4", "activity.read", { start: "x" }, host)).rejects.toThrow(/start and end/);
+  });
+
+  it("routes resources.* to the Resources host (L-535)", async () => {
+    const { source, host } = fixture();
+    await expect(handleAgentApp(source, "r0", "resources.search", {}, host)).rejects.toThrow(
+      "Resources are unavailable in this app",
+    );
+    const search = vi.fn(async () => ({ items: [] }));
+    const update = vi.fn(async () => ({ ok: true }));
+    host.resources = { search, read: vi.fn(), save: vi.fn(), update };
+    await handleAgentApp(source, "r1", "resources.search", { query: "cards", limit: 3 }, host);
+    expect(search).toHaveBeenCalledWith({ query: "cards", limit: 3 });
+    await handleAgentApp(source, "r2", "resources.update", { id: "item-000001", tags: ["ui"] }, host);
+    expect(update).toHaveBeenCalledWith({ id: "item-000001", tags: ["ui"] });
   });
 
   it("keeps a Whiteboard sheet chat on whiteboard.* and on its own sheet (L-403)", async () => {
@@ -1651,5 +1754,61 @@ describe("Sakha-started Claude sessions run Interactive (L-382)", () => {
     expect(await handleAgentApp(source, "m2", "models.list", {}, host)).not.toHaveProperty(
       "claudeSessions",
     );
+  });
+});
+
+describe("the effort of a Sakha's tasks (L-568)", () => {
+  const start = (
+    { source, host }: ReturnType<typeof fixture>,
+    input: Record<string, unknown> = {},
+  ): Promise<unknown> =>
+    handleAgentApp(
+      source,
+      "effort",
+      "sessions.start",
+      { prompt: "Fix the bug", ...input },
+      host,
+    );
+
+  it("starts nothing until the Sakha, or its habit, chooses one", async () => {
+    const sakha = fixture();
+    sakha.host.isSakha = () => true;
+    // Its own effort is never copied by habit.
+    sakha.source.modelSettings = { effort: "medium" };
+    await expect(start(sakha)).rejects.toThrow(
+      /Choose this task's effort.*codex:test accepts: medium, high/,
+    );
+    expect(sakha.host.start).not.toHaveBeenCalled();
+
+    const habit = fixture();
+    habit.host.isHabitRun = () => true;
+    await expect(start(habit)).rejects.toThrow("Choose this task's effort");
+    expect(habit.host.start).not.toHaveBeenCalled();
+  });
+
+  it.each([{ effort: "high" }, { modelSettings: { effort: "high" } }])(
+    "uses the one it gives: %j",
+    async (input) => {
+      const sakha = fixture();
+      sakha.host.isSakha = () => true;
+      await start(sakha, input);
+      expect(
+        vi.mocked(sakha.host.start).mock.calls[0][0].modelSettings,
+      ).toMatchObject({ effort: "high" });
+    },
+  );
+
+  it("leaves a normal chat's launches as they were", async () => {
+    const chat = fixture();
+    await start(chat);
+    expect(chat.host.start).toHaveBeenCalledOnce();
+  });
+
+  it("gives notes to Sakhas only", async () => {
+    const chat = fixture();
+    await expect(start(chat, { notes: [{ find: "x" }] })).rejects.toThrow(
+      "Only a Sakha",
+    );
+    expect(chat.host.start).not.toHaveBeenCalled();
   });
 });

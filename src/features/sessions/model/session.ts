@@ -1,10 +1,12 @@
 import type { ProcessedUsage } from "./tokenAccounting";
 import type { RemoteControlStatus } from "../../../integrations/harness/core/types";
 import { deriveLocalSessionTitle } from "./sessionTitle";
+import { withoutSharedNotes } from "./sharedNotes";
 import { dropContextWindow, type ContextUsage } from "./contextUsage";
 import type { UserQuestionPrompt } from "./userQuestion";
 import type { McpFormPrompt } from "./mcpForm";
 import type { HandoffComposerCard } from "./handoff";
+import type { NotSent } from "./unsentMessage";
 import type { InboxComposerCard } from "../../inbox/model/githubTasks";
 import type { InboxAskContext } from "../../inbox/model/inboxAsk";
 import type { NoteCardMeta, NoteComposerCard } from "../../notes";
@@ -18,6 +20,7 @@ import {
   resolveModel,
 } from "./models";
 import { type CodeReviewReport } from "../../inbox/model/githubTasks";
+import type { VisualMode } from "../../visual/model/visualAnswers";
 import { loadProjectProviderSettings } from "./projectProviders";
 
 export type HarnessId =
@@ -70,6 +73,8 @@ export type SakhaSpawnedSession = {
   title: string;
   harness: HarnessId;
   model: string;
+  /** Fork (L-567): the saved notes the Sakha gave it when it started. */
+  notes?: string[];
 };
 
 export type TaskListItemStatus =
@@ -105,6 +110,8 @@ export type ComposerTurnOptions = {
   onResendRejected?: (recovery: EditedResendRejection) => void;
   /** Promote an existing unsent transcript block instead of appending a turn. */
   draftBlockId?: string;
+  /** Fork (L-584): send this failed user turn again, in its own place. */
+  resendBlockId?: string;
 };
 
 export type PlanStatus = "streaming" | "ready" | "building" | "built";
@@ -232,6 +239,9 @@ export type AgentStep = {
   /** Large output left in storage on load; see `loadToolDetail`. */
   detailOmitted?: boolean;
   preview?: ToolPreview;
+  /** Fork (L-559): when it began (epoch ms), and how long it took. */
+  startedAt?: number;
+  durationMs?: number;
 };
 
 /**
@@ -247,6 +257,8 @@ export type AgentRunMeta = {
   /** Model reported for the child, which may differ from its parent. */
   model?: string;
   steps: AgentStep[];
+  /** Fork (L-560): working right now, even if its call has returned. Never saved. */
+  running?: boolean;
 };
 
 export type AttachmentKind = "image" | "audio" | "file";
@@ -366,6 +378,8 @@ export type Block = {
   branchOrigin?: BranchOrigin;
   /** User turn saved to the session but not submitted to the harness yet. */
   draft?: boolean;
+  /** Fork (L-584): this user turn never reached the provider. */
+  notSent?: NotSent;
   /** This user turn activated Hari app access for its thread. */
   hari?: boolean;
   /** Ordered system marker overriding historical Operator activation. */
@@ -374,6 +388,11 @@ export type Block = {
   tasksAccess?: boolean;
   /** Ordered system marker: Visual answers switched on or off for this chat (L-478). */
   visualAccess?: boolean;
+  /**
+   * The chat's Visual answers mode from this block on (L-575): on the first
+   * user turn, or on the system marker of a later switch.
+   */
+  visuals?: VisualMode;
   /** Native phone-turn identity, also kept on its assistant/tool blocks. */
   externalTurnId?: string;
   /** Claude message UUID used to avoid replaying a saved phone prompt as history. */
@@ -397,6 +416,9 @@ export type Block = {
     paths?: string[];
     /** Left running by the agent when it yielded; the turn waits on it. */
     background?: boolean;
+    /** Fork (L-559): when it began (epoch ms), and how long it took. */
+    startedAt?: number;
+    durationMs?: number;
   };
   approval?: {
     requestId: number;
@@ -560,6 +582,11 @@ export type Session = {
    * A Sakha's habit runs are, and disappear when the run ends.
    */
   ephemeral?: boolean;
+  /**
+   * Fork (L-583): the agent may only search the web, open pages and read files
+   * in `cwd`: no commands, changes or MCP servers, and its prompt is sent as is.
+   */
+  researchOnly?: boolean;
   /** Provider-side conversation id (Cursor ACP session id). */
   providerSessionId?: string;
   /** Current local Claude Remote Control state; in-memory only. */
@@ -585,6 +612,8 @@ export type Session = {
   worktreeCwd?: string;
   /** Blank-composer choice; consumed when the first turn starts. */
   workspaceMode?: WorkspaceMode;
+  /** Visual answers mode picked before the first message (L-575). In-memory only. */
+  visualChoice?: VisualMode;
   /** Base ref for a worktree that will be created on first send. */
   worktreeBase?: string;
   /** Internal guard while the first turn creates its selected worktree. */
@@ -830,7 +859,11 @@ export function titleFromPrompt(
   harness: HarnessId,
   attachments: Attachment[] = [],
 ): string {
-  return deriveLocalSessionTitle(prompt, HARNESS_LABEL[harness], attachments);
+  return deriveLocalSessionTitle(
+    withoutSharedNotes(prompt),
+    HARNESS_LABEL[harness],
+    attachments,
+  );
 }
 
 export function formatSessionTitle(harness: HarnessId, title: string): string {

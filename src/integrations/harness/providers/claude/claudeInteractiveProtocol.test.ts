@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   canLaunchWithPrompt,
   composerShowsPaste,
+  draftTailShowsPaste,
   interactiveTranscriptEvents,
   isClaudeInteractive,
   isEmptyInteractivePrompt,
+  structuredClaude,
   newTranscriptState,
   type PromptScreen,
 } from "./claudeInteractiveProtocol";
@@ -296,5 +298,32 @@ describe("composerShowsPaste", () => {
     expect(composerShowsPaste("Q", "Q")).toBe(true);
     expect(composerShowsPaste("/compact", "/compact")).toBe(true);
     expect(composerShowsPaste("ह", "\n\t!हैलो")).toBe(false);
+  });
+});
+
+describe("structuredClaude (L-541)", () => {
+  it("turns a hidden Claude run back to Structured and leaves the rest", () => {
+    expect(
+      structuredClaude("claude", { claudeExecution: "interactive", effort: "high" }),
+    ).toEqual({ claudeExecution: "structured", effort: "high" });
+    const settings = { claudeExecution: "structured" };
+    expect(structuredClaude("claude", settings)).toBe(settings);
+    const codex = { claudeExecution: "interactive" };
+    expect(structuredClaude("codex", codex)).toBe(codex);
+  });
+});
+
+describe("draftTailShowsPaste (L-584)", () => {
+  const text = Array.from({ length: 60 }, (_, i) => `line ${i + 1} of the message`).join("\n");
+  const rows = text.split("\n").slice(25).map((line) => `  ${line}`);
+  it("knows the end of a message taller than the screen", () => {
+    expect(draftTailShowsPaste(rows, text)).toBe(true);
+    expect(draftTailShowsPaste([...rows, "", "  "], text)).toBe(true);
+  });
+  it("rejects other text, and a screen that only repeats some of it", () => {
+    expect(draftTailShowsPaste(["Allow this command?", "1. Yes, allow it", "2. No, go back"], text)).toBe(false);
+    expect(draftTailShowsPaste([...rows, "Do you want to continue?"], text)).toBe(false);
+    expect(draftTailShowsPaste(rows.slice(0, 2), text)).toBe(false);
+    expect(draftTailShowsPaste([], text)).toBe(false);
   });
 });

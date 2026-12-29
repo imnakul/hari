@@ -239,6 +239,16 @@ export function useMobileWorkspace(options: Options) {
     const listening = listen<Request>(
       "hari-mobile-request",
       ({ payload }) => {
+        // Fork (L-507): the desktop asks this after a request went unanswered,
+        // to tell a stuck request from a page that stopped running.
+        if (payload.method === "bridge.ping") {
+          void invoke("mobile_reply", { id: payload.id, response: { ok: true, result: null } }).catch(
+            (error: unknown) => {
+              if (!disposed) console.error("Mobile reply failed", error);
+            },
+          );
+          return;
+        }
         void (async () => {
           let response: unknown;
           try {
@@ -293,6 +303,9 @@ export function useMobileWorkspace(options: Options) {
               );
             } else if (payload.method === "project.logo") {
               result = await mobileProjectLogoImage(String(payload.params.projectId ?? ""));
+            } else if (payload.method === "learn.job") {
+              // Fork (Hari, L-565): loaded on demand; most phones never ask.
+              result = await (await import("../../learn/model/learnPhone")).answerLearnJob(payload.params);
             } else if (payload.method === "models.list") {
               const conversationId =
                 typeof payload.params.conversationId === "string"
@@ -438,6 +451,13 @@ export function useMobileWorkspace(options: Options) {
       },
     );
     void publish();
+    // Fork (L-494): scheduled prompts run through this listener, so the
+    // computer starts sending them once it is attached.
+    void listening
+      .then(() => invoke("scheduled_prompts_ready"))
+      .catch((error: unknown) => {
+        if (!disposed) console.error("Scheduled prompts could not start", error);
+      });
     return () => {
       disposed = true;
       clearTimeout(timer);

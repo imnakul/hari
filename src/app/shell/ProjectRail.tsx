@@ -17,6 +17,8 @@ import {
   Settings,
   Zap,
   Whiteboard,
+  BookOpen,
+  Library,
   SmartPhone,
   Globe,
   ListBullet,
@@ -170,6 +172,8 @@ type Props = {
   kanbanActive?: boolean;
   onOpenAutomations?: () => void;
   onOpenWhiteboard?: () => void;
+  onOpenResources?: () => void;
+  onOpenLearn?: () => void;
   /** Fork (L-381): shown while ClickUp is linked to the project in view. */
   onOpenClickup?: () => void;
   clickupActive?: boolean;
@@ -177,6 +181,8 @@ type Props = {
   onOpenBrowser?: () => void;
   automationsActive?: boolean;
   whiteboardActive?: boolean;
+  resourcesActive?: boolean;
+  learnActive?: boolean;
   shareActive?: boolean;
   browserActive?: boolean;
   onTogglePanel?: () => void;
@@ -238,12 +244,16 @@ export function ProjectRail({
   kanbanActive = false,
   onOpenAutomations,
   onOpenWhiteboard,
+  onOpenResources,
+  onOpenLearn,
   onOpenClickup,
   clickupActive = false,
   onOpenShare,
   onOpenBrowser,
   automationsActive = false,
   whiteboardActive = false,
+  resourcesActive = false,
+  learnActive = false,
   shareActive = false,
   browserActive = false,
   onTogglePanel,
@@ -450,6 +460,8 @@ export function ProjectRail({
     notesActive || activityActive || tasksActive || kanbanActive || selectedProvider !== null ||
     automationsActive ||
     whiteboardActive ||
+    resourcesActive ||
+    learnActive ||
     shareActive ||
     browserActive ||
     !!sakhas?.activeId;
@@ -553,6 +565,24 @@ export function ProjectRail({
               active={automationsActive}
               ariaLabel="Automations"
             />
+            {onOpenResources ? (
+              <RailAction
+                label="Resources"
+                icon={Library}
+                onClick={onOpenResources}
+                active={resourcesActive}
+                ariaLabel="Resources"
+              />
+            ) : null}
+            {onOpenLearn ? (
+              <RailAction
+                label="Learn"
+                icon={BookOpen}
+                onClick={onOpenLearn}
+                active={learnActive}
+                ariaLabel="Learn"
+              />
+            ) : null}
             {onOpenWhiteboard ? (
               <RailAction
                 label="Whiteboard"

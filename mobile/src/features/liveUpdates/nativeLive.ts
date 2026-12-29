@@ -58,6 +58,14 @@ type HariLiveModule = {
   /** Fork (L-475); missing in builds before it. */
   setWakeCards?(macs: string[], broadcasts: string[]): void;
   ring?(start: boolean): void;
+  /** Fork (L-494); missing in builds before it. */
+  armSchedule?(id: string, fingerprint: string, runAt: number): void;
+  cancelSchedule?(id: string): void;
+  armedSchedules?(fingerprint: string): string[];
+  /** Fork (L-500); missing in builds before it. */
+  scheduleBackground?(): ScheduleBackground;
+  allowScheduleBackground?(): boolean;
+  openAutostart?(): boolean;
   supported(): boolean;
   canPostPromoted(): boolean;
   openPromotedSettings(): boolean;
@@ -310,6 +318,50 @@ export async function sendWake(macs: string[], broadcasts: string[]): Promise<nu
   if (!native?.wake) throw new Error("Update Hari to wake your computer");
   return native.wake(macs, broadcasts);
 }
+
+/**
+ * Fork (L-494): the alarms that send scheduled prompts. False when this build
+ * can't set them (an older Hari), so the caller can say so.
+ */
+export const scheduleAlarmsAvailable = (): boolean => Boolean(native?.armSchedule);
+
+export function armScheduleAlarm(id: string, fingerprint: string, runAt: number): void {
+  native?.armSchedule?.(id, fingerprint, runAt);
+}
+
+export function cancelScheduleAlarm(id: string): void {
+  native?.cancelSchedule?.(id);
+}
+
+export function armedScheduleAlarms(fingerprint: string): string[] {
+  return native?.armedSchedules?.(fingerprint) ?? [];
+}
+
+/**
+ * Fork (L-500): what lets an alarm start Hari while it is closed. Battery
+ * optimisation can hold Hari back; Xiaomi's Autostart (no API to read it)
+ * can stop it starting at all.
+ */
+export type ScheduleBackground = {
+  /** Left out of battery optimisation. */
+  unrestricted: boolean;
+  /** A phone (Xiaomi, Redmi, POCO) with an Autostart switch to turn on. */
+  autostart: boolean;
+};
+
+/** Null on an older build, or off Android. */
+export function scheduleBackground(): ScheduleBackground | null {
+  try {
+    return native?.scheduleBackground?.() ?? null;
+  } catch (error) {
+    console.warn("Scheduled prompts: could not read background access", error);
+    return null;
+  }
+}
+
+export const allowScheduleBackground = (): boolean => native?.allowScheduleBackground?.() ?? false;
+
+export const openAutostart = (): boolean => native?.openAutostart?.() ?? false;
 
 /** Fork (L-475): the cards the Wake computer tile wakes (the computer used last). */
 export function setTileWakeCards(macs: string[], broadcasts: string[]) {

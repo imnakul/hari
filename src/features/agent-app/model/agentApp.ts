@@ -5,6 +5,13 @@ import type { ClickupAction } from "../../clickup/model/clickupAgent";
 import { parseActivityReadInput, type ActivityReadRequest } from "../../activity/model/activityRead";
 import { sameProjectPath } from "../../projects/model/recents";
 import {
+  parseResourceSaveInput,
+  parseResourceSearchInput,
+  parseResourceUpdateInput,
+  resourceId,
+  type ResourcesToolHost,
+} from "../../resources/model/resourceTool";
+import {
   filterTasks,
   localDay,
   parseSubtasksInput,
@@ -16,6 +23,11 @@ import {
   type TaskFilters,
 } from "../../tasks";
 import { isHarnessAvailable } from "../../../integrations/harness/core/availability";
+import {
+  providerAccounts,
+  supportsProviderAccounts,
+  type ProviderAccount,
+} from "../../providers/model/providerAccounts";
 import {
   isRemoteProjectPath,
   looksLikeProject,
@@ -60,6 +72,11 @@ import type { QuickLaunch } from "../../quick-composer/model/quickComposer";
 import type { Worktree, Worktrees } from "../../source-control/model/worktrees";
 import { pathKey, projectName } from "../../../shared/lib/paths";
 import type { SplitDir } from "../../workspace/model/layout";
+import {
+  SHARED_NOTES_CHARS,
+  SHARED_NOTES_MAX,
+  withSharedNotes,
+} from "../../sessions/model/sharedNotes";
 import { consumeOperatorCommand } from "../../sessions/model/operatorCommand";
 import {
   sessionConversationPage,
@@ -92,6 +109,7 @@ import {
   fitMemoryBudget,
   memoryDate,
   memoryEntry,
+  noteToShare,
   removeMemoryEntry,
   searchMemory,
   sinceDate,
@@ -184,6 +202,8 @@ export type AgentAppHost = {
    * a chat may use `whiteboard.*` actions only, and only on its own sheet.
    */
   whiteboardSheetOf?(id: string): string | null;
+  /** Fork (L-535): search, read, save and update the Resources library. */
+  resources?: ResourcesToolHost;
   /**
    * Fork (L-437): true for a chat with Tasks mode but not Operator access. Such a
    * chat may use `tasks.*` only, inside its own project, and may delete only
@@ -293,6 +313,9 @@ const FIELDS = new Map<string, readonly string[]>([
       "besideSessionId",
       "project",
       "notifyOnComplete",
+      "account",
+      "claudeExecution",
+      "notes",
     ],
   ],
   ["worktrees.list", ["project"]],
@@ -326,6 +349,11 @@ const FIELDS = new Map<string, readonly string[]>([
   // Fork (L-394): draw on the Whiteboard.
   ["whiteboard.draw", ["name", "sheetId", "ops"]],
   ["whiteboard.read", ["sheetId"]],
+  // Fork (L-535): the Resources library.
+  ["resources.search", ["query", "type", "tag", "limit"]],
+  ["resources.read", ["id"]],
+  ["resources.save", ["url", "text", "imageUrl", "sourceUrl", "files", "title", "type", "note", "tags"]],
+  ["resources.update", ["id", "title", "url", "description", "tags", "note", "analysis"]],
   [
     "tasks.write",
     [
@@ -609,6 +637,59 @@ function fileInSakhaFolder(
   );
 }
 
+function describeAccounts(accounts: ProviderAccount[]): string {
+  return accounts
+    .map((account) => `"${account.id}" (${account.label})`)
+    .join(", ");
+}
+
+/**
+ * Fork (L-543): `account` picks one of the provider accounts added in
+ * Settings → Providers, by its ID or its name (case-insensitive). Missing
+ * means the account selected for the project, as before.
+ */
+function launchAccount(
+  harness: HarnessId,
+  raw: unknown,
+): string | undefined {
+  const requested = optionalString(raw, "account", 200)?.trim();
+  if (!requested) return undefined;
+  if (!supportsProviderAccounts(harness))
+    throw new Error(`${harness} has no separate accounts; omit account`);
+  const accounts = providerAccounts(harness);
+  const wanted = requested.toLowerCase();
+  const match =
+    accounts.find((account) => account.id === requested) ??
+    accounts.find((account) => account.label.trim().toLowerCase() === wanted);
+  if (!match)
+    throw new Error(
+      `Unknown ${harness} account "${requested}". Use one of: ${describeAccounts(accounts)}`,
+    );
+  return match.id;
+}
+
+/**
+ * Fork (L-543): `claudeExecution` runs a Claude session Interactive (the real
+ * claude CLI in a terminal) or Structured. Remote projects can only run
+ * Structured.
+ */
+function launchClaudeExecution(
+  harness: HarnessId,
+  cwd: string,
+  raw: unknown,
+): "interactive" | "structured" | undefined {
+  if (raw === undefined) return undefined;
+  if (raw !== "interactive" && raw !== "structured")
+    throw new Error("claudeExecution must be interactive or structured");
+  if (harness !== "claude")
+    throw new Error("claudeExecution applies only to harness claude");
+  if (raw === "interactive" && isRemoteProjectPath(cwd))
+    throw new Error(
+      "Remote projects run Claude Structured; omit claudeExecution or use structured",
+    );
+  return raw;
+}
+
 function startLaunch(
   source: Session,
   input: Record<string, unknown>,
@@ -679,6 +760,8 @@ function startLaunch(
   const worktreeCwd = optionalString(input.worktreeCwd, "worktreeCwd");
   if (worktreeCwd && workspaceMode !== "current")
     throw new Error("worktreeCwd requires workspaceMode current");
+  const providerAccountId = launchAccount(chosenHarness, input.account);
+  const claudeExecution = launchClaudeExecution(chosenHarness, cwd, input.claudeExecution);
   const startingSakha = host.sakhaOf?.(source.id);
   const currentWorktree =
     worktreeCwd ||
@@ -694,12 +777,16 @@ function startLaunch(
     ...(draft ? { draft: true } : {}),
     harness: chosenHarness,
     model: model.id,
-    modelSettings: mergeModelSettings(model, {
-      ...(chosenHarness === source.harness && model.id === source.model
-        ? source.modelSettings
-        : {}),
-      ...(requestedSettings as Record<string, string>),
-    }),
+    modelSettings: {
+      ...mergeModelSettings(model, {
+        ...(chosenHarness === source.harness && model.id === source.model
+          ? source.modelSettings
+          : {}),
+        ...(requestedSettings as Record<string, string>),
+      }),
+      ...(claudeExecution ? { claudeExecution } : {}),
+    },
+    ...(providerAccountId ? { providerAccountId } : {}),
     runtimeMode: runtimeMode as Session["runtimeMode"],
     // A Sakha delegates work without navigating the user out of their chat.
     reveal: host.isSakha(source.id) ? false : reveal,
@@ -709,6 +796,76 @@ function startLaunch(
       : {}),
     ...(worktreeBase ? { worktreeBase } : {}),
   };
+}
+
+/**
+ * Fork (L-568): a Sakha chooses the effort of every task it starts. Without
+ * this a task quietly copied the Sakha's own effort.
+ */
+function requireSakhaEffort(
+  source: Session,
+  input: Record<string, unknown>,
+  launch: QuickLaunch,
+  host: AgentAppHost,
+): void {
+  if (!host.isSakha(source.id) && !host.isHabitRun?.(source.id)) return;
+  const setting = modelEffortSetting(resolveModel(launch.harness, launch.model));
+  if (!setting || input.effort !== undefined) return;
+  const settings = input.modelSettings as Record<string, unknown> | undefined;
+  if (settings?.[setting.id] !== undefined) return;
+  throw new Error(
+    `Choose this task's effort and start it again: pass "effort" ("high" for coding, debugging and planning, "medium" for simple work, or what the user asked for). ${launch.model} accepts: ${setting.options.map((option) => option.value).join(", ")}. Nothing was started.`,
+  );
+}
+
+/**
+ * Fork (L-567): the saved notes a Sakha picked for a task, read from its
+ * memory now. A note that isn't there stops the launch, so a task never runs
+ * on a remembered-wrong fact.
+ */
+async function sharedNotes(
+  source: Session,
+  raw: unknown,
+  host: AgentAppHost,
+): Promise<string[]> {
+  if (raw === undefined) return [];
+  const sakhaId = host.sakhaOf?.(source.id)?.id;
+  if (!sakhaId) throw new Error("Only a Sakha can share notes from its memory");
+  if (!Array.isArray(raw))
+    throw new Error('notes must be a list like [{"find":"<text of the entry>"}]');
+  if (raw.length > SHARED_NOTES_MAX)
+    throw new Error(
+      `Share at most ${SHARED_NOTES_MAX} notes; pick the ones this task needs`,
+    );
+  if (!raw.length) return [];
+  const date = memoryDate(host.now?.() ?? new Date());
+  const memory = (await host.agentFiles(sakhaId)).memory;
+  const notes: string[] = [];
+  for (const item of raw as unknown[]) {
+    if (!item || typeof item !== "object" || Array.isArray(item))
+      throw new Error('Each note must be {"find":"..."} or {"topic":"..."}');
+    const { find, topic, ...rest } = item as Record<string, unknown>;
+    if (Object.keys(rest).length || (find === undefined && topic === undefined))
+      throw new Error('Each note must be {"find":"..."} or {"topic":"..."}');
+    const path = memoryPath(topic);
+    const text =
+      topic === undefined
+        ? memory
+        : (await host.readAgentFile(sakhaId, path)).text;
+    if (text == null) throw new Error("No such memory topic");
+    const note = noteToShare(
+      text,
+      find === undefined ? undefined : requiredString(find, "find", 2000),
+      date,
+    );
+    if (!notes.includes(note)) notes.push(note);
+  }
+  const size = notes.reduce((sum, note) => sum + note.length, 0);
+  if (size > SHARED_NOTES_CHARS)
+    throw new Error(
+      `These notes are ${size} characters; the limit is ${SHARED_NOTES_CHARS}. Share fewer, or single entries of a topic`,
+    );
+  return notes;
 }
 
 function memoryPath(topic: unknown): AgentFilePath {
@@ -1446,6 +1603,18 @@ export async function handleAgentApp(
         harnesses: HARNESSES.map((harness) => ({
           id: harness,
           available: isHarnessAvailable(harness),
+          // L-543: account IDs and names that sessions.start accepts.
+          ...(supportsProviderAccounts(harness)
+            ? {
+                accounts: providerAccounts(harness).map((account) => ({
+                  id: account.id,
+                  name: account.label,
+                })),
+              }
+            : {}),
+          ...(harness === "claude"
+            ? { claudeExecution: ["structured", "interactive"] }
+            : {}),
           models: modelsFor(harness).map((model) => ({
             id: model.id,
             name: model.name,
@@ -1543,12 +1712,14 @@ export async function handleAgentApp(
           "request ID must use letters, digits, underscores or hyphens",
         );
       const launch = startLaunch(source, input, host);
+      requireSakhaEffort(source, input, launch, host);
       // Fork (L-382): a Sakha's Claude sessions run Interactive (the real
       // Claude app); remote projects cannot, so they stay Structured. Applied
       // here, not in startLaunch, so session_manager.write is unchanged.
       const sakhaClaude = host.isSakha(source.id) && launch.harness === "claude";
       const claudeRemote = sakhaClaude && isRemoteProjectPath(launch.cwd);
-      if (sakhaClaude && !claudeRemote)
+      // L-543: an explicit claudeExecution wins over the Sakha default.
+      if (sakhaClaude && !claudeRemote && input.claudeExecution === undefined)
         launch.modelSettings = {
           ...launch.modelSettings,
           claudeExecution: "interactive",
@@ -1579,6 +1750,11 @@ export async function handleAgentApp(
           ? undefined
           : (optionalString(input.besideSessionId, "besideSessionId", 256) ??
             source.id);
+      const notes = await sharedNotes(source, input.notes, host);
+      if (notes.length) {
+        launch.prompt = withSharedNotes(launch.prompt, notes);
+        launch.sharedNotes = notes;
+      }
       const id = `app-${source.id}-${requestId}`;
       if (besideSessionId)
         await host.start(
@@ -1600,14 +1776,21 @@ export async function handleAgentApp(
         model: launch.model,
         submitted: !launch.draft,
         draft: !!launch.draft,
-        ...(sakhaClaude
+        ...(sakhaClaude || input.claudeExecution !== undefined
           ? {
-              claudeExecution: claudeRemote ? "structured" : "interactive",
+              claudeExecution:
+                launch.modelSettings?.claudeExecution === "interactive"
+                  ? "interactive"
+                  : "structured",
               ...(claudeRemote
                 ? { note: "Remote projects run Structured." }
                 : {}),
             }
           : {}),
+        ...(launch.providerAccountId
+          ? { account: launch.providerAccountId }
+          : {}),
+        ...(notes.length ? { notesShared: notes.length } : {}),
         ...(notifySakhaId ? { notifyOnComplete: true } : {}),
       };
     }
@@ -1779,6 +1962,23 @@ export async function handleAgentApp(
       if (ownSheet && read.sheetId && read.sheetId !== ownSheet)
         throw new Error("This Whiteboard chat reads its own sheet only. Leave out sheetId.");
       return host.whiteboard.read(ownSheet ? { sheetId: ownSheet } : read);
+    }
+    case "resources.search": {
+      if (!host.resources) throw new Error("Resources are unavailable in this app");
+      return host.resources.search(parseResourceSearchInput(input));
+    }
+    case "resources.read": {
+      if (!host.resources) throw new Error("Resources are unavailable in this app");
+      return host.resources.read(resourceId(input.id));
+    }
+    case "resources.save": {
+      if (!host.resources) throw new Error("Resources are unavailable in this app");
+      return host.resources.save(parseResourceSaveInput(input));
+    }
+    case "resources.update": {
+      if (!host.resources) throw new Error("Resources are unavailable in this app");
+      const update = parseResourceUpdateInput(input);
+      return host.resources.update(update);
     }
     case "tasks.read": {
       if (!host.task) throw new Error("Tasks are unavailable in this app");

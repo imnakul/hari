@@ -10,6 +10,7 @@ import { readBinaryFile } from "../../../platform/tauri/fs";
 import { Globe } from "../../../shared/ui/icons";
 import { Popover } from "../../../shared/ui/Popover";
 import { sniffImageMime } from "../../files/model/filePreview";
+import { locateReplyFile } from "../model/replyPaths";
 import {
   useLinkCardStyle,
   type LinkCardStyle,
@@ -497,28 +498,41 @@ type ImageState =
  */
 export function ImagePathHoverPreview({
   path,
+  places,
   children,
 }: {
   path: string;
+  /** Fork (L-586): other places the reply says the file could be. */
+  places?: (path: string) => string[];
   children: ReactNode;
 }) {
   return (
     <HoverCard
       width={272}
       label={`Preview of ${path}`}
-      card={<ImageThumbnail path={path} />}
+      card={<ImageThumbnail path={path} places={places} />}
     >
       {children}
     </HoverCard>
   );
 }
 
-function ImageThumbnail({ path }: { path: string }) {
+function ImageThumbnail({
+  path,
+  places,
+}: {
+  path: string;
+  places?: (path: string) => string[];
+}) {
   const [state, setState] = useState<ImageState>({ status: "loading" });
   useEffect(() => {
     let cancelled = false;
     let created: string | null = null;
-    readBinaryFile(path).then(
+    const others = places?.(path) ?? [];
+    const file = others.length
+      ? locateReplyFile(path, others).then((found) => found ?? path)
+      : Promise.resolve(path);
+    file.then(readBinaryFile).then(
       (bytes) => {
         if (cancelled) return;
         const mime = sniffImageMime(bytes);
@@ -537,7 +551,7 @@ function ImageThumbnail({ path }: { path: string }) {
       cancelled = true;
       if (created) URL.revokeObjectURL(created);
     };
-  }, [path]);
+  }, [path, places]);
   return (
     <span className="grid aspect-video w-full place-items-center overflow-hidden rounded-md bg-content/5">
       {state.status === "ready" ? (

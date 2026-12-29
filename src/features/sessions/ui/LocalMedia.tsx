@@ -33,11 +33,14 @@ export function LocalMedia({
   label,
   onOpen,
   fallback,
+  small,
 }: {
   path: string;
   label: string;
   onOpen?: () => void;
   fallback: ReactNode;
+  /** Fork (L-586): the smaller box a table cell takes. */
+  small?: boolean;
 }) {
   const boxRef = useRef<HTMLSpanElement>(null);
   const [near, setNear] = useState(false);
@@ -105,7 +108,9 @@ export function LocalMedia({
     <span
       ref={boxRef}
       data-local-media={path}
-      className="group relative my-2 block aspect-video w-80 max-w-full overflow-hidden rounded-xl border border-content/10 bg-content/5"
+      className={`group relative block aspect-video max-w-full overflow-hidden rounded-xl border border-content/10 bg-content/5 ${
+        small ? "my-1 w-56" : "my-2 w-80"
+      }`}
     >
       {!media ? null : media.kind === "video" ? (
         <video
