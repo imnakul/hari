@@ -52,7 +52,7 @@ const visualDefault = storedChoice<VisualMode>(
   "hari.visualDefault",
   "hari:visualdefaultchange",
   ["auto", "on", "off"],
-  "auto",
+  "off",
 );
 
 /** What a new chat starts with (Settings > Chat); each chat keeps its own mode. */

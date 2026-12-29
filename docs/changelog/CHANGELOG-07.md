@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-29 17:39 IST — New chats start with Visuals off (L-575)
+- Type: change
+- Why: the user wants text-only answers unless they ask for visuals.
+- What: the default for new chats is Off instead of Auto. A default already picked in Settings › Chat stays, and so does the mode of chats already going.
+- Files: [visualAnswers.ts](src/features/visual/model/visualAnswers.ts)
+- Verified: tsc, all desktop tests | manual: a new chat shows Visuals Off
+- Commit: this commit
+
 ## 2026-12-29 16:33 IST — GitHub checks: webhook lint and the Claude Interactive test's screen size
 - Type: fix (build and tests)
 - Why: both GitHub checks failed on the merged branch. Newer Rust rejects two spots in the webhook code. The real-Claude test started Claude on a 40-row screen while Hari's hidden terminal has 100 rows since L-584, so an old "esc to interrupt" row stayed below the prompt and read as an open dialog.

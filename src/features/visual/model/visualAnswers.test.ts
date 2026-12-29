@@ -58,10 +58,10 @@ describe("visual answers context", () => {
     expect(visualContextReceipt("s1")).toBeUndefined();
   });
 
-  it("starts new chats on Auto until the setting changes", () => {
-    expect(loadVisualDefault()).toBe("auto");
-    saveVisualDefault("off");
+  it("starts new chats on Off until the setting changes", () => {
     expect(loadVisualDefault()).toBe("off");
+    saveVisualDefault("auto");
+    expect(loadVisualDefault()).toBe("auto");
   });
 
   it("stays short, since it rides along with a user turn", () => {
