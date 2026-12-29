@@ -120,8 +120,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "start" => {
                     stop(live.take());
                     let size = PtySize {
-                        cols: 120,
-                        rows: 40,
+                        cols: request.cols.ok_or("Missing columns")?,
+                        rows: request.rows.ok_or("Missing rows")?,
                         ..Default::default()
                     };
                     let pair = if let Ok(flags) = std::env::var("HARI_CONPTY_PROBE_FLAGS") {

@@ -328,7 +328,7 @@ struct Slot(Arc<AtomicUsize>);
 impl Slot {
     fn take(count: &Arc<AtomicUsize>) -> Option<Self> {
         count
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |now| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |now| {
                 (now < MAX_IN_FLIGHT).then_some(now + 1)
             })
             .ok()
@@ -944,9 +944,13 @@ mod tests {
         let server = tiny_http::Server::http(("127.0.0.1", 0)).unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let client = std::thread::spawn(move || {
-            ureq::post(&format!("http://127.0.0.1:{port}{HOOK_PATH}"))
+            let sent = ureq::post(&format!("http://127.0.0.1:{port}{HOOK_PATH}"))
                 .set("X-Hub-Signature-256", "sha256=zz")
-                .send_string("{}")
+                .send_string("{}");
+            match sent {
+                Err(ureq::Error::Status(code, _)) => Some(code),
+                _ => None,
+            }
         });
         let request = server
             .recv_timeout(Duration::from_secs(10))
@@ -954,9 +958,6 @@ mod tests {
             .unwrap();
         assert!(signature(header(&request, "x-hub-signature-256").as_deref()).is_none());
         respond(request, 401, "Unsigned");
-        assert!(matches!(
-            client.join().unwrap(),
-            Err(ureq::Error::Status(401, _))
-        ));
+        assert_eq!(client.join().unwrap(), Some(401));
     }
 }

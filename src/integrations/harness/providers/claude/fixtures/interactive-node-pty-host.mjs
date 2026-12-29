@@ -65,8 +65,8 @@ async function dispatch(request) {
         ])
           delete env[key];
         const proc = pty.spawn(request.argv[0], request.argv.slice(1), {
-          cols: 120,
-          rows: 40,
+          cols: request.cols,
+          rows: request.rows,
           cwd: request.cwd,
           env,
           name: "xterm-256color",

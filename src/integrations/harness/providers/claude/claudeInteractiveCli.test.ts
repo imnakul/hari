@@ -52,7 +52,11 @@ import {
   interactiveClaudeDiagnostics,
   compactInteractiveClaude,
 } from "./claudeInteractive";
-import { interactiveTerminalFor } from "./claudeInteractiveTerminal";
+import {
+  INTERACTIVE_COLS,
+  INTERACTIVE_ROWS,
+  interactiveTerminalFor,
+} from "./claudeInteractiveTerminal";
 import { interactivePromptMatches } from "./claudeInteractivePrompt";
 
 function reply(response: ServerResponse, body: unknown): void {
@@ -156,7 +160,7 @@ it
           reply(
             response,
             body.hook_event_name === "PreToolUse" &&
-              ((body.tool_name === "Bash" &&
+              ((["Bash", "PowerShell"].includes(String(body.tool_name)) &&
                 tool?.command === backgroundCommand) ||
                 (body.tool_name === "Read" &&
                   attachmentPaths.includes(tool?.file_path ?? "")))
@@ -199,7 +203,12 @@ it
         const tool = background
           ? {
               id: "toolu_fixture_background",
-              name: "Bash",
+              // Newer Claude versions offer PowerShell instead of Bash on Windows.
+              name: (body.tools as { name?: string }[]).some(
+                (offered) => offered.name === "Bash",
+              )
+                ? "Bash"
+                : "PowerShell",
               input: {
                 command: backgroundCommand,
                 description: "Fixture-only background command",
@@ -470,6 +479,10 @@ it
                 ...(prompt ? [prompt.text] : []),
               ],
               cwd,
+              // The size the app starts Claude at. A shorter screen leaves old
+              // rows behind that read as an open dialog.
+              cols: INTERACTIVE_COLS,
+              rows: INTERACTIVE_ROWS,
               env: {
                 CLAUDE_CONFIG_DIR: config,
                 CLAUDE_SECURESTORAGE_CONFIG_DIR: config,

@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-29 16:33 IST — GitHub checks: webhook lint and the Claude Interactive test's screen size
+- Type: fix (build and tests)
+- Why: both GitHub checks failed on the merged branch. Newer Rust rejects two spots in the webhook code. The real-Claude test started Claude on a 40-row screen while Hari's hidden terminal has 100 rows since L-584, so an old "esc to interrupt" row stayed below the prompt and read as an open dialog.
+- What: the webhook code uses `try_update` and a smaller test result. The test now passes Hari's own terminal size to all three helper hosts, so the two cannot drift apart. The test's background command also uses PowerShell when Claude offers no Bash, as newer versions do on Windows. The app already used one size, so its behaviour is unchanged.
+- Files: [webhooks.rs](src-tauri/src/webhooks.rs), [claudeInteractiveCli.test.ts](src/integrations/harness/providers/claude/claudeInteractiveCli.test.ts), [main.rs](scripts/interactive-pty-host/src/main.rs), [interactive-node-pty-host.mjs](src/integrations/harness/providers/claude/fixtures/interactive-node-pty-host.mjs), [interactive-pty-host.py](src/integrations/harness/providers/claude/fixtures/interactive-pty-host.py)
+- Verified: real Claude 2.1.358 with a fake account passes in both modes (GitHub uses 2.1.302, not run here); Rust 1202 + 34 passed; tsc clean; desktop tests 9528 passed, and the one that failed in the full run (iconCatalog) passed alone. The newer Rust lint runs only on GitHub.
+- Commit: not committed yet
+
 ## 2026-12-29 15:35 IST — Hari takes in everything up to local15 (L-489–L-591)
 - Type: merge, fix
 - Why: the old line got 86 commits after Hari's first release was prepared, and Hari is to replace the old app.
