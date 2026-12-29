@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://hari.nakulsrivastava.com"><img src="https://hari.nakulsrivastava.com/opengraph-image" alt="Hari: agents, tasks, browser, phone. One window." width="100%" /></a>
+  <a href="https://hari.nakulsrivastava.com"><img src="docs/images/readme-hero.webp" alt="Hari: agents, tasks, browser, phone. One window. A chat started with Claude and continued with Codex." width="100%" /></a>
 </p>
 
 **Hari is a free, open-source multi-agent harness with a task and session manager:** a desktop app (Windows first, also builds on Linux and macOS) and an Android companion app.

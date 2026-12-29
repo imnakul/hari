@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-29 17:46 IST — README shows the app
+- Type: docs
+- Why: the old image was a plain text card.
+- What: the README image is now the landing page hero with the app window, kept in this repo. Demo project names are neutral, and the menu and buttons are left out.
+- Files: [README.md](README.md), [readme-hero.webp](docs/images/readme-hero.webp)
+- Verified: looked at the image
+- Commit: this commit
+
 ## 2026-12-29 17:39 IST — New chats start with Visuals off (L-575)
 - Type: change
 - Why: the user wants text-only answers unless they ask for visuals.
