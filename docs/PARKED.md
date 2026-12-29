@@ -151,3 +151,47 @@ terminal shows the CLI itself. Everything below follows from that.
 spec before building. The desktop check stays with the user: signed-in Windows, a run
 with two workers, worker results hidden, Stop and Resume. Part 1 is separate and
 optional.
+
+## Live task list in Interactive Claude chats
+
+**Goal.** In Claude's Interactive CLI mode, show what the Claude desktop app shows: one
+intro sentence, a list of steps that tick off as Claude works, and under it a live line
+with the current action and its time ("Capturing the landing hero… 41s"). The block stays
+below the newest message, so messages push up above it.
+
+**Status.** Researched 2026-12-29. No code written. Nakul decides later whether to build it.
+
+**What we found** (Claude Code 2.1.358):
+
+- Claude Code has its own task tools (`TaskCreate`, `TaskUpdate`), but newer models don't
+  get them by default. The docs list Opus 4.7, Sonnet 4.6, Haiku 4.5 and earlier as having
+  them. `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` turns them on for every model (needs 2.1.233 or
+  later). Docs: <https://code.claude.com/docs/en/env-vars>,
+  <https://code.claude.com/docs/en/tools-reference>.
+- Tested in print mode (`claude -p`, Haiku): with the switch at `1`, Claude made a two-step
+  list and ticked it off; at `0` the tools were missing. `CLAUDE_CODE_ENABLE_TASKS=1` did
+  not turn them on. The switch has **not** been tried in the real interactive terminal.
+- None of the 43 terminal chats with 10 or more tool calls in the 45 days before had a list.
+- Hari already reads these tools and draws a Tasks card (L-441), but the card stays where
+  it first appeared in the chat.
+
+**Cost.** Sending a list update on its own makes Claude re-read the chat once more, like any
+other tool call. In 11 Claude desktop chats that used lists, those separate updates were
+0.2% to 6.4% of the chat's cost, about 3% typically (estimated from recorded token counts
+with cache reads at 0.1×, cache writes at 1.25× and output at 5×). The live line needs no
+extra tokens: Hari already receives each action.
+
+**Design if built.**
+
+- Set the switch when Hari starts Interactive Claude (`src-tauri/src/claude_interactive.rs`).
+- Send one short note per chat, again after compaction, as Visual answers does (L-478):
+  make a list only for work with three or more steps, and send each update together with
+  the next real step, which lowers the cost.
+- Draw the running turn's list last in `AgentTranscript.tsx`, reusing `TaskListPreview.tsx`,
+  with the live line under it. When the turn ends, it folds with the finished work.
+- A setting, on by default. Off means no switch, no note and no extra cost; the live line
+  can stay. Check the phone too (`mobileTranscript.ts` draws the same blocks).
+
+**Test first.** Does the switch work in the interactive terminal, including on a resumed
+chat? Do updates arrive while Claude works, or only at the end? Does the note stop lists on
+small tasks?

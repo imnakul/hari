@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-29 18:56 IST — Live task list for Interactive Claude: parked
+- Type: docs
+- Why: the idea is researched, but the user will decide later whether to build it.
+- What: PARKED.md now holds the goal, what was tested, the measured cost, the design and what to test first.
+- Files: [PARKED.md](docs/PARKED.md)
+- Verified: not needed (notes only)
+- Commit: this commit
+
 ## 2026-12-29 17:46 IST — README shows the app
 - Type: docs
 - Why: the old image was a plain text card.
