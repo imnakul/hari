@@ -35,7 +35,6 @@ import {
   type ReactNode,
 } from "react";
 import { Composer } from "./Composer";
-import { SakhaModelPicker } from "./SakhaModelPicker";
 import { isInteractiveClaudeSession } from "../model/steerSupport";
 import { stopInteractiveBackgroundTask } from "../../../integrations/harness/providers/claude/claudeInteractive";
 import type { Worktree } from "../../source-control/model/worktrees";
@@ -114,17 +113,13 @@ import {
   subscribeSakhas,
 } from "../../sakhas/model/sakha";
 import { SakhaHeader } from "../../sakhas/ui/SakhaHeader";
-import { SakhaComposer } from "../../sakhas/ui/SakhaComposer";
 import type { LaunchedSessionView } from "../../sakhas/model/sakhaSpawnedSessions";
 import {
-  ModelControlPills,
   type ModelSwitchChoice,
 } from "./ModelPicker";
-import { ContextMeter } from "./ContextMeter";
 import { UsageChips } from "../../../app/shell/UsageFooter";
 import type { RateLimitProvider } from "../../providers/model/rateLimits";
 import { SakhaUsageLimitNotice } from "../../sakhas/ui/SakhaUsageLimitNotice";
-import { QuestionForm } from "./QuestionForm";
 import {
   sakhaMessageDeliveries,
   sakhaPendingTranscriptBlocks,
@@ -1079,6 +1074,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
   const composer = (
     <Composer
       key={session.id}
+      // Fork (L-596): a Sakha is written to in the same box as any chat.
+      agentChat={!!agent}
+      placeholder={agent ? `Message ${agent.name}` : undefined}
+      inputAriaLabel={agent ? `Message ${agent.name}` : undefined}
       disabled={workspaceSwitchingSessionId === session.id}
       remoteSession={remoteSession}
       remoteFeatures={remoteFeatures}
@@ -1096,14 +1095,16 @@ const LocalSessionPane = memo(function LocalSessionPane({
       cwd={session.cwd}
       executionCwd={workCwd}
       sessionId={session.id}
-      compactSupported={canCompactHarnessContext(session.harness)}
+      // A Sakha rotates its own thread, so there is nothing to compact.
+      compactSupported={!agent && canCompactHarnessContext(session.harness)}
       canSteer={canSteerHarness(session.harness)}
       recents={recents}
       hideProjectPicker={
+        !!agent ||
         !!session.inboxAsk ||
         (hideProjectPicker ? !showDeckProjectPicker : false)
       }
-      hideBranchPicker={!!session.inboxAsk || managed}
+      hideBranchPicker={!!agent || !!session.inboxAsk || managed}
       hideTopBar={!!session.inboxAsk}
       context={session.context}
       blocks={session.blocks}
@@ -1145,6 +1146,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
           : undefined
       }
       draftWorkspace={
+        !agent &&
         !session.inboxAsk &&
         !session.worktreeRemoved &&
         !managed &&
@@ -1163,7 +1165,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
       onShowChanges={onShowChanges}
       onNewTerminal={() => onNewTerminal(session.id)}
       providerAccount={
-        onProviderAccountChange && supportsProviderAccounts(session.harness)
+        // A Sakha's account is chosen in its details (L-210).
+        !agent &&
+        onProviderAccountChange &&
+        supportsProviderAccounts(session.harness)
           ? {
               accountId:
                 session.providerAccountId ??
@@ -1193,7 +1198,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
       }
       onRuntimeModeChange={(mode) => onRuntimeModeChange(session.id, mode)}
       onTasksToggle={
-        onTasksToggle ? (enabled) => onTasksToggle(session.id, enabled) : undefined
+        onTasksToggle && !agent ? (enabled) => onTasksToggle(session.id, enabled) : undefined
       }
       visualMode={visualModeInThread(
         session,
@@ -1201,10 +1206,10 @@ const LocalSessionPane = memo(function LocalSessionPane({
       )}
       visualChoosing={isEmpty && !sakha && !session.sidechat && !visualThreadStarted(session)}
       onVisualMode={
-        onVisualMode ? (mode) => onVisualMode(session.id, mode) : undefined
+        onVisualMode && !agent ? (mode) => onVisualMode(session.id, mode) : undefined
       }
       onSendAsTask={
-        onSendAsTask ? (input) => onSendAsTask(session.id, input) : undefined
+        onSendAsTask && !agent ? (input) => onSendAsTask(session.id, input) : undefined
       }
       goOnActive={goOnRuns?.[session.id]?.status === "running"}
       goOnCap={goOnCaps?.[session.id] ?? GO_ON_DEFAULT_CAP}
@@ -1218,6 +1223,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
       }
       externalTurnActive={!!session.externalTurnId}
       canSaveDraft={
+        !agent &&
         (!remote || !!remoteFeatures?.draft) &&
         !session.busy &&
         !draftBlock &&
@@ -1231,13 +1237,20 @@ const LocalSessionPane = memo(function LocalSessionPane({
       }
       onSubmit={(text, attachments, options) => {
         if (!dockComposer) composerDockMotion.captureLaunch();
+        // A Sakha takes a message mid-reply by itself; nothing to choose.
+        if (agent) return onSubmit(session.id, text, attachments);
         return onSubmit(session.id, text, attachments, options);
       }}
-      onBtwCommand={btw.openWith}
+      onBtwCommand={agent ? undefined : btw.openWith}
       onStop={() => onStop(session.id)}
       onCompactContext={() => onCompactContext(session.id)}
-      onPlaceInFolder={(target) => onPlaceSessionInFolder(session.id, target)}
-      queuedMessages={session.queuedMessages}
+      onPlaceInFolder={
+        agent
+          ? undefined
+          : (target) => onPlaceSessionInFolder(session.id, target)
+      }
+      // A Sakha's waiting messages show in the chat, its limit above the box.
+      queuedMessages={agent ? undefined : session.queuedMessages}
       queueStatus={session.queueStatus}
       queueHoldReason={session.queueHoldReason}
       onDeleteQueuedMessage={(messageId) =>
@@ -1254,7 +1267,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
         onSteerQueuedMessage(session.id, messageId)
       }
       onResumeQueue={() => onResumeQueue(session.id)}
-      usageLimit={session.usageLimit}
+      usageLimit={agent ? undefined : session.usageLimit}
       usageLimitContinue={
         onContinueOnAccount && canContinueOnAccount(session)
           ? {
@@ -1286,9 +1299,9 @@ const LocalSessionPane = memo(function LocalSessionPane({
         recallLastTurnRef.current = recall;
       }}
       onEditingLastTurnChange={setEditingLastTurn}
-      cloudLaunch={onCloudLaunchOutcome ? cloudLaunch : undefined}
+      cloudLaunch={onCloudLaunchOutcome && !agent ? cloudLaunch : undefined}
       workIn={
-        <WorkInPicker
+        agent ? undefined : <WorkInPicker
           started={session.blocks.some(
             (block) => block.role === "user" && !block.draft,
           )}
@@ -1334,6 +1347,24 @@ const LocalSessionPane = memo(function LocalSessionPane({
             <PanelRight aria-hidden className="size-3.5" strokeWidth={1.75} />
           </button>
           </>
+        ) : agent && sakhaComposerUsage ? (
+          // The plan's usage, as the session footer shows it, which a Sakha in
+          // full view covers. Its account moves with the usage-limit notice,
+          // not here. A narrow chat drops it.
+          <div className="flex shrink-0 items-center gap-0.5 text-[11px] text-content/55 @max-md/composer:hidden">
+            <UsageChips
+              providers={sakhaUsageProviders(session.harness)}
+              session={{
+                id: session.id,
+                harness: session.harness,
+                model: session.model,
+                providerAccountId: session.providerAccountId,
+              }}
+              project={session.cwd}
+              accountPicker={false}
+              variant="composer"
+            />
+          </div>
         ) : undefined
       }
     />
@@ -1834,15 +1865,6 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onResume={() => onResumeQueue(session.id)}
                     variant="messages"
                   />
-                  {session.pendingQuestion ? (
-                    <QuestionForm
-                      prompt={session.pendingQuestion}
-                      onReply={replyQuestion}
-                      onInteraction={(id) =>
-                        onQuestionInteraction?.(session.id, id)
-                      }
-                    />
-                  ) : null}
                   {session.usageLimit ? (
                     <SakhaUsageLimitNotice
                       session={session}
@@ -1861,93 +1883,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                       }
                     />
                   ) : null}
-                  <SakhaComposer
-                    key={session.id}
-                    sessionId={session.id}
-                    name={agent.name}
-                    enabled={visible}
-                    quoteRequest={quoteRequest}
-                    onQuoteRequestConsumed={acknowledgeQuote}
-                    onDraftChange={(text) => {
-                      draftRef.current = text;
-                    }}
-                    focusToken={
-                      focused && composerFocused
-                        ? composerFocusToken
-                        : undefined
-                    }
-                    onFocus={() => onFocus(session.id)}
-                    onSubmit={(text, attachments) =>
-                      onSubmit(session.id, text, attachments)
-                    }
-                    onStop={
-                      session.busy ? () => onStop(session.id) : undefined
-                    }
-                    // The plan's usage, as the session footer shows it,
-                    // which a Sakha in full view covers. Its account moves
-                    // with the usage-limit notice, not here. A narrow chat
-                    // drops it first, then shows the model controls as icons.
-                    tools={
-                      sakhaComposerUsage ? (
-                        <div className="flex shrink-0 items-center gap-0.5 text-[11px] text-content/55 @max-md:hidden">
-                          <UsageChips
-                            providers={sakhaUsageProviders(session.harness)}
-                            session={{
-                              id: session.id,
-                              harness: session.harness,
-                              model: session.model,
-                              providerAccountId: session.providerAccountId,
-                            }}
-                            project={session.cwd}
-                            accountPicker={false}
-                            variant="composer"
-                          />
-                        </div>
-                      ) : undefined
-                    }
-                    controls={
-                      <>
-                        <SakhaModelPicker
-                          sessionId={session.id}
-                          busy={!!session.busy}
-                          harness={session.harness}
-                          model={session.model}
-                          values={session.modelSettings}
-                          allowedHarnesses={allowedModelHarnesses}
-                          project={workCwd}
-                          hideSettings
-                          hotkeys={focused && !btw.open}
-                          variant="text"
-                          labelClassName="@max-sm:hidden"
-                          onChange={(harness, model, choice) =>
-                            onModelChange(session.id, harness, model, choice)
-                          }
-                          onSettingsChange={(settings) =>
-                            onModelSettingsChange(session.id, settings)
-                          }
-                        />
-                        <ModelControlPills
-                          harness={session.harness}
-                          model={session.model}
-                          values={session.modelSettings}
-                          variant="text"
-                          labelClassName="@max-sm:hidden"
-                          onSettingsChange={(settings) =>
-                            onModelSettingsChange(session.id, settings)
-                          }
-                        />
-                        {/* A Sakha is one long conversation; this is how full
-                            its current thread is. It rotates threads itself,
-                            so there is nothing to compact here. */}
-                        <div className="grid size-6.5 place-items-center rounded-md transition-colors hover:bg-content/8">
-                          <ContextMeter
-                            usage={session.context}
-                            empty={isEmpty}
-                          />
-                        </div>
-                      </>
-                    }
-                  />
+                  {composer}
                 </>
               ) : (
                 <>

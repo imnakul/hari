@@ -416,6 +416,7 @@ function FloatingConversation({
               ? transcript.blocks
               : sakhaPendingTranscriptBlocks(session, transcript.blocks)
           }
+          sessionId={session.id}
           historicalBlockIds={transcript.historicalBlockIds}
           initialTurns={SAKHA_PAGE_TURNS}
           pageSize={SAKHA_PAGE_TURNS}
@@ -489,6 +490,11 @@ function FloatingConversation({
           name={sakha.name}
           enabled={!session.worktreeRemoved}
           focusToken={focus}
+          replyPicks={{
+            sessionId: session.id,
+            blocks: session.blocks,
+            blocked: !!session.busy || !!session.pendingQuestion,
+          }}
           onSubmit={async (text, attachments) => {
             const accepted = await action({
               kind: "submit",

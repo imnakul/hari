@@ -6,10 +6,12 @@ import { pathKey } from "../../../shared/lib/paths";
 import {
   isLocalProject,
   normalizeProjectPath,
+  restoreProjects,
   sameProjectPath,
 } from "./recents";
 
 const KEY = "hari.projectLocations";
+const RESTORED_KEY = "hari.droppedProjectsRestored.v1";
 
 type StoredProjectLocation = {
   path: string;
@@ -96,6 +98,22 @@ export async function synchronizeProjectLocation(
   if (moved) delete locations[oldKey];
   remember(locations, { ...location, path: resolved });
   return { ...location, path: resolved, moved };
+}
+
+/**
+ * Fork (L-597): the project list used to keep 20 and drop the oldest. Delete
+ * clears a project's location and Archive lists it, so a location with neither
+ * is a project the limit dropped. Runs once.
+ */
+export function restoreDroppedProjects(): number {
+  try {
+    if (localStorage.getItem(RESTORED_KEY)) return 0;
+    const count = restoreProjects(Object.values(read()).map((item) => item.path));
+    localStorage.setItem(RESTORED_KEY, "1");
+    return count;
+  } catch {
+    return 0;
+  }
 }
 
 export function forgetProjectLocation(path: string): void {

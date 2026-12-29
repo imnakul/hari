@@ -31,8 +31,13 @@ export function useGithubPrChecks(params: {
   open: boolean;
   poll?: boolean;
   revision?: number;
+  /** Fork (L-589): reads something other than a pull request; `key` names it. */
+  loader?: { key: string; load: () => Promise<GithubPrChecks> };
 }): GithubPrChecksView {
-  const { cwd, repo, number, enabled, open, poll = true, revision = 0 } = params;
+  const { cwd, repo, number, enabled, open, poll = true, revision = 0, loader } = params;
+  const source = loader?.key ?? "";
+  const loadRef = useRef(loader?.load);
+  loadRef.current = loader?.load;
   const [checks, setChecks] = useState<GithubPrChecks | null>(null);
   const [loading, setLoading] = useState(enabled);
   const [refreshing, setRefreshing] = useState(false);
@@ -80,7 +85,7 @@ export function useGithubPrChecks(params: {
     const initial = !hasDataRef.current;
     if (initial) setLoading(true);
     else setRefreshing(true);
-    fetchGithubPrChecks(cwd, repo, number)
+    (loadRef.current?.() ?? fetchGithubPrChecks(cwd, repo, number))
       .then((next) => {
         if (!mountedRef.current || ticket.epoch !== epochRef.current) return;
         hasDataRef.current = true;
@@ -130,7 +135,7 @@ export function useGithubPrChecks(params: {
       setStale(false);
       return;
     }
-    const identity = `${cwd}\u0000${repo}\u0000${number}`;
+    const identity = `${cwd}\u0000${repo}\u0000${number}\u0000${source}`;
     if (identityRef.current !== identity) {
       // A different PR: drop the in-flight answer, any queue, and saved results.
       epochRef.current += 1;
@@ -142,7 +147,7 @@ export function useGithubPrChecks(params: {
       setStale(false);
     }
     runRef.current();
-  }, [cwd, repo, number, enabled, revision, manualTick]);
+  }, [cwd, repo, number, source, enabled, revision, manualTick]);
 
   useEffect(() => {
     const resumed = poll && !previousPollRef.current;

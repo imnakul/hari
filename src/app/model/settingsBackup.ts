@@ -168,6 +168,29 @@ export function restoreSettings(store: Storage, backup: unknown): number {
   return restored;
 }
 
+/**
+ * After a backup was restored (L-598): the settings become the backup's, so
+ * ones made since are removed. All or nothing: throws with the old ones kept.
+ */
+export function replaceSettings(store: Storage, backup: unknown): number {
+  const entries = backupEntries(backup);
+  const count = Object.keys(entries).length;
+  if (count === 0) throw new Error("The backup has no settings");
+  const before = collectSettings(store);
+  const swap = (from: Record<string, string>, to: Record<string, string>) => {
+    for (const key of Object.keys(from)) store.removeItem(key);
+    for (const [key, value] of Object.entries(to)) store.setItem(key, value);
+  };
+  try {
+    swap(before, entries);
+    store.setItem(RESTORED_KEY, "1");
+  } catch (error) {
+    swap(entries, before);
+    throw error;
+  }
+  return count;
+}
+
 const FIRST_SAVE_MS = 15_000;
 const SAVE_EVERY_MS = 60_000;
 

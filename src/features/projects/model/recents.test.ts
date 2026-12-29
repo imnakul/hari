@@ -11,6 +11,7 @@ import {
   projectRailSections,
   rememberProject,
   replaceProjectPath,
+  restoreProjects,
   savePinnedProjects,
   saveProjectRailOrder,
   syncProjectRailOrder,
@@ -65,6 +66,35 @@ describe("looksLikeProject", () => {
     expect(looksLikeProject("/Users/me/Desktop")).toBe(true);
     expect(looksLikeProject("/tmp/scratch")).toBe(true);
     expect(looksLikeProject("C:/Users/me/code/app")).toBe(true);
+  });
+});
+
+// Fork (L-597): the sidebar is drawn from this list.
+describe("the project list has no limit", () => {
+  beforeEach(() => mockLocalStorage());
+
+  it("keeps every project however many are opened", () => {
+    for (let i = 0; i < 60; i += 1) rememberProject(`/home/me/code/app-${i}`);
+    expect(loadRecents()).toHaveLength(60);
+    expect(projectRailItems(loadRecents(), "")).toHaveLength(60);
+  });
+
+  it("puts projects back last, without repeats or archived ones", () => {
+    rememberProject("/home/me/code/old");
+    archiveProject("/home/me/code/old");
+    rememberProject("/home/me/code/app");
+    expect(
+      restoreProjects([
+        "/home/me/code/app",
+        "/home/me/code/old",
+        "/home/me/code/lost",
+        "/home/me/code/lost/",
+      ]),
+    ).toBe(1);
+    expect(loadRecents().map((item) => item.path)).toEqual([
+      "/home/me/code/app",
+      "/home/me/code/lost",
+    ]);
   });
 });
 

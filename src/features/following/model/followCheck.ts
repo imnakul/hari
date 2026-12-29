@@ -3,6 +3,7 @@ import { recordCenterNotification } from "../../notifications/model/notification
 import { allowsProjectNotification } from "../../notifications/model/notificationPreferences";
 import { knownNotificationProject } from "../../notifications/model/notificationProjects";
 import { playCue } from "../../settings/model/sounds";
+import type { GithubPrChecks } from "../../inbox/model/githubPrChecks";
 import type { Session } from "../../sessions/model/session";
 import { detectFollows } from "./detectFollow";
 import {
@@ -19,8 +20,18 @@ export function followStatus(target: FollowTarget): Promise<FollowStatus> {
   return invoke<FollowStatus>("follow_status", { target });
 }
 
+/** A build's jobs, in the shape of a pull request's checks. */
+export function followBuildJobs(target: FollowTarget): Promise<GithubPrChecks> {
+  return invoke<GithubPrChecks>("follow_build_jobs", { target });
+}
+
 /** What the Follow list offers for a project. */
-export type FollowCandidate = { target: FollowTarget; title: string; url: string };
+export type FollowCandidate = {
+  target: FollowTarget;
+  title: string;
+  url: string;
+  draft?: boolean;
+};
 
 export function followCandidates(
   cwd: string,

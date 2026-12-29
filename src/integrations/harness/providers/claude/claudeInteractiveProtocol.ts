@@ -1,4 +1,5 @@
 import type { HarnessEvent } from "../../core/types";
+import { shipsFromInput } from "../../core/preview";
 import { claudeMeasurement } from "../../../../features/debug-inspector/model/trace";
 import type { TaskListItem } from "../../../../features/sessions/model/session";
 import {
@@ -272,6 +273,7 @@ export function interactiveTranscriptEvents(
           title: toolTitle(block.name, input),
           kind: toolKindFromName(block.name),
           preview: previewFromTool(block.name, input),
+          ...shipsFromInput(input),
         });
     }
     if (

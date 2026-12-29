@@ -1,4 +1,5 @@
 import type {
+  CommandShips,
   AgentStepKind,
   Attachment,
   InterjectionMeta,
@@ -97,6 +98,8 @@ export type HarnessEvent =
       preview?: ToolPreview;
       /** Every path affected when one structured edit changes multiple files. */
       paths?: string[];
+      /** Fork (L-589): the whole command opens a pull request or pushes. */
+      ships?: CommandShips;
     }
   | {
       type: "tool.updated";
@@ -109,6 +112,8 @@ export type HarnessEvent =
       preview?: ToolPreview;
       /** Every path affected when one structured edit changes multiple files. */
       paths?: string[];
+      /** Fork (L-589): the whole command opens a pull request or pushes. */
+      ships?: CommandShips;
       /** Fork (L-559): how long it ran, as the provider measured it. */
       durationMs?: number;
     }

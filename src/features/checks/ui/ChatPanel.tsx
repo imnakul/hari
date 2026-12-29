@@ -17,7 +17,7 @@ const SCOPES: readonly SegmentedOption<ChecksScope>[] = [
   { id: "session", label: "Session" },
   { id: "project", label: "Project" },
 ];
-const panelScope = storedChoice(
+export const panelScope = storedChoice(
   "hari.chatPanelScope",
   "hari:chat-panel-scope-changed",
   ["session", "project"] as const,
@@ -128,7 +128,7 @@ export function ChatPanel({
         <TasksSection chat={chat} scope={scope} tasks={tasks} onOpenTasks={onOpenTasks} />
         <ChecksSection chat={chat} scope={scope} tasks={tasks} onLeave={onClose} />
         <div aria-hidden className="mx-3 h-px bg-stroke" />
-        <FollowingSection chat={chat} scope={scope} />
+        <FollowingSection chat={chat} scope={scope} onLeave={onClose} />
       </div>
     </>
   );

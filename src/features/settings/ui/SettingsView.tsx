@@ -135,6 +135,7 @@ import {
 import { JiraSettings } from "./JiraSettings";
 import { GradientBlurBackground } from "./GradientBlurBackground";
 import { McpSettings } from "./McpSettings";
+import { BackupSettings } from "./BackupSettings";
 import { StorageSettings } from "./StorageSettings";
 import { DebugInspector } from "../../debug-inspector/ui/DebugInspector";
 import { SettingsToggle as Toggle } from "./SettingsToggle";
@@ -1023,7 +1024,10 @@ export function SettingsView({
                 />
               ) : null}
               {section === "storage" ? (
-                <StorageSettings onOpenSession={onOpenSession} />
+                <div className="space-y-8">
+                  <BackupSettings />
+                  <StorageSettings onOpenSession={onOpenSession} />
+                </div>
               ) : null}
               {section === "resources" ? <ResourcesSettings /> : null}
               {section === "migration" ? (

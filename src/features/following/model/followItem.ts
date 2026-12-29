@@ -1,3 +1,5 @@
+import { sameProjectPath } from "../../projects/model/recents";
+
 /**
  * Fork (L-589): a pull request or build the user follows. Hari reads its state
  * from GitHub with `gh`; no AI is involved.
@@ -37,6 +39,8 @@ export type FollowedItem = {
   state: FollowState;
   /** "3 of 5 checks passed" and the like. */
   detail: string;
+  /** An open pull request not yet marked ready for review. */
+  draft?: boolean;
   review?: "approved" | "changes";
   addedAt: number;
   checkedAt?: number;
@@ -54,6 +58,7 @@ export type FollowStatus = {
   passed: number;
   failed: number;
   running: number;
+  draft?: boolean;
   review?: "approved" | "changes" | null;
   failedNames: string[];
 };
@@ -90,6 +95,22 @@ export function followUrl(target: FollowTarget): string {
 export function isFinished(item: Pick<FollowedItem, "target" | "state">): boolean {
   if (item.target.kind === "pr") return item.state === "merged" || item.state === "closed";
   return item.state === "passed" || item.state === "failed";
+}
+
+/** Something is running on GitHub: checks, a build, or a build about to appear. */
+export function isInProgress(item: Pick<FollowedItem, "target" | "state">): boolean {
+  return item.state === "running" || (item.target.kind === "build" && item.state === "waiting");
+}
+
+/** The items a chat shows: its own, or all of its project's. */
+export function followedFor(
+  items: readonly FollowedItem[],
+  chat: { id: string; cwd: string },
+  scope: "session" | "project",
+): FollowedItem[] {
+  return items.filter((item) =>
+    scope === "session" ? item.sessionId === chat.id : sameProjectPath(item.cwd, chat.cwd),
+  );
 }
 
 function countDetail(status: FollowStatus): string {
@@ -158,6 +179,7 @@ export function applyStatus(
     url: status.url || item.url,
     state,
     detail,
+    draft: status.state === "open" && status.draft === true,
     review,
     checkedAt: now,
   };

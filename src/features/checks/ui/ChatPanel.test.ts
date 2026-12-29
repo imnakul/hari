@@ -54,6 +54,7 @@ function task(id: string, over: Partial<Task> = {}): Task {
 }
 
 const { ChatPanelButton } = await import("./ChatPanelButton");
+const { follow, patchFollowed, unfollow } = await import("../../following/model/followStore");
 const { takeCheckReply } = await import("../model/checkReply");
 
 let container: HTMLDivElement;
@@ -144,4 +145,20 @@ it("opens a task in the Session overview", async () => {
   const onOpenTasks = await open();
   await click(byText("Real task"));
   expect(onOpenTasks).toHaveBeenCalledWith(store.rows[0]!.id);
+});
+
+it("shows a loader on the button while this chat's followed work runs", async () => {
+  const build = (tag: string) => ({ kind: "build", repo: "me/app", tag }) as const;
+  await open();
+  const button = container.querySelector("button")!;
+  const spins = (): boolean => button.querySelector(".motion-safe\\:animate-spin") !== null;
+  await act(async () => void follow(build("v2"), { cwd: "C:/app", sessionId: "s2" }));
+  expect(spins()).toBe(false);
+  let id = "";
+  await act(async () => void (id = follow(build("v1"), { cwd: "C:/app", sessionId: "s1" }).id));
+  expect(spins()).toBe(true);
+  expect(button.getAttribute("aria-label")).toBe("Tasks and checks, 2 to check, 1 in progress");
+  await act(async () => void patchFollowed(id, (item) => ({ ...item, state: "passed" })));
+  expect(spins()).toBe(false);
+  await act(async () => unfollow(id));
 });

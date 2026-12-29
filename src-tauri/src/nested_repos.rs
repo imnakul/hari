@@ -32,6 +32,12 @@ pub(crate) fn nested_repos(root: &Path) -> Vec<NestedRepo> {
     if !root.is_dir() || inside_repo(root) {
         return Vec::new();
     }
+    child_repos(root)
+}
+
+/// Repositories directly inside `root`, also when `root` is one itself: a
+/// planning folder can have its own history around the app's (L-589).
+pub(crate) fn child_repos(root: &Path) -> Vec<NestedRepo> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -104,6 +110,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("sub/.git")).unwrap();
         assert!(nested_repos(&root).is_empty());
+        assert_eq!(child_repos(&root)[0].name, "sub");
         assert!(nested_repos(&root.join("sub")).is_empty());
         assert!(nested_repos(&root.join("missing")).is_empty());
         let _ = std::fs::remove_dir_all(root);

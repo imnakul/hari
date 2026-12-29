@@ -2,6 +2,48 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-29 22:26 IST — Following opens inside Hari, shows drafts, and finds more pull requests (L-589)
+- Type: feature + fix
+- Why: a followed pull request or build opened the browser; drafts looked like any other; some projects showed nothing to follow.
+- Root cause: a chat's command row keeps only the first line of a command, so a pull request opened further down was never seen. The Follow list asked only about the project folder's own repository, not the ones inside it.
+- What: clicking a followed pull request or build opens it beside the chat, also in a Sakha's chat; a build shows its jobs and steps. Only the link icon opens the external browser. Drafts say "Draft". A command's whole text is checked for `gh pr create` and `git push`. The Follow list covers up to 6 repositories inside the project folder, and a typed number uses the listed pull request it matches.
+- Files: [FollowingSection.tsx](src/features/following/ui/FollowingSection.tsx), [FollowedBuildPanel.tsx](src/features/following/ui/FollowedBuildPanel.tsx), [openFollowed.ts](src/features/following/model/openFollowed.ts), [detectFollow.ts](src/features/following/model/detectFollow.ts), [LinkedPanelFrame.tsx](src/features/inbox/ui/LinkedPanelFrame.tsx), [App.tsx](src/app/App.tsx), [preview.ts](src/integrations/harness/core/preview.ts), [follow.rs](src-tauri/src/follow.rs), [nested_repos.rs](src-tauri/src/nested_repos.rs)
+- Verified: tsc ✅ vitest 9555 ✅ cargo fmt ✅ cargo test 1223 ✅ (4 checkpoint tests hit their 3 s limit while vitest ran beside them; pass alone) | manual: open a pull request and a build from Following, in a chat and in a Sakha's chat
+- Commit: this commit; hari-landing f569; also f567, f568, f570 and f571 for L-586 to L-588, L-590 and L-591
+
+## 2026-12-29 22:26 IST — Backup of Hari's data to GitHub (L-598)
+- Type: feature
+- Why: projects and settings were lost once after an install, and there was no copy anywhere else.
+- What: Settings → Storage packs chats, notes, prompts, tasks, projects, settings and Sakhas into one file locked with your password and uploads it to a private repository of yours, daily at a time you pick or with "Back up now", which shows the last backup's date. The newest 5 stay; nothing stays on the PC. Restore first backs up today's data, then restarts Hari.
+- Files: [cloud_backup](src-tauri/src/cloud_backup), [BackupSettings.tsx](src/features/settings/ui/BackupSettings.tsx), [cloudBackup.ts](src/features/settings/model/cloudBackup.ts), [settingsBackup.ts](src/app/model/settingsBackup.ts), [boot.ts](src/boot.ts), [spec](docs/specs/github-backup-plan.md)
+- Verified: as above | manual: set it up, back up, restore
+- Commit: this commit; hari-landing f574
+
+## 2026-12-29 22:26 IST — Projects no longer drop out of the sidebar (L-597)
+- Type: fix
+- Why: opening a new project made an older one disappear.
+- Root cause: the project list kept only the 20 newest.
+- What: no limit. Dropped projects that still have a trace in Hari's saved data come back once, at the next start.
+- Files: [recents.ts](src/features/projects/model/recents.ts), [projectLocation.ts](src/features/projects/model/projectLocation.ts), [boot.ts](src/boot.ts)
+- Verified: as above | manual: the sidebar after the update
+- Commit: this commit; hari-landing f572
+
+## 2026-12-29 22:26 IST — Sakha chats: the normal message box, and checkboxes that work (L-596)
+- Type: feature + fix
+- Why: options in a Sakha's reply could not be ticked, and its message box looked different from every other chat.
+- What: a Sakha's chat uses the same composer as a session. Ticked options go into the message, also in the floating Sakha chat. The separate Sakha model picker is gone.
+- Files: [Composer.tsx](src/features/sessions/ui/Composer.tsx), [SessionPane.tsx](src/features/sessions/ui/SessionPane.tsx), [SakhaComposer.tsx](src/features/sakhas/ui/SakhaComposer.tsx), [FloatingSakhaChat.tsx](src/features/sakhas/ui/FloatingSakhaChat.tsx)
+- Verified: as above | manual: tick options and send, in the full and the floating Sakha chat
+- Commit: this commit; hari-landing f573
+
+## 2026-12-29 21:41 IST — The Tasks and checks button shows a loader while builds run (L-588)
+- Type: feature
+- Why: the button kept its checkmark while followed builds were still running, so it looked finished.
+- What: while a followed build or pull request check runs, the button shows a turning loader; the checkmark comes back when all are done. It counts what the panel's Session or Project choice shows, and the tooltip says how many are in progress.
+- Files: [ChatPanelButton.tsx](src/features/checks/ui/ChatPanelButton.tsx), [ChatPanel.tsx](src/features/checks/ui/ChatPanel.tsx), [followItem.ts](src/features/following/model/followItem.ts), [FollowingSection.tsx](src/features/following/ui/FollowingSection.tsx)
+- Verified: tsc ✅ vitest 9532 ✅ + 1 time-out under load (`iconCatalog`, passes alone) | manual: the button while a build runs and after it ends
+- Commit: this commit
+
 ## 2026-12-29 21:16 IST — Phone Resources as a grid, video marks, honest post labels, a still chat (L-595, L-529, L-518)
 - Type: feature + fix
 - Why: the phone's type choice took a row of its own and there was no grid; a saved video looked like a picture; cut X posts said "Full text"; with Centre chat on, the chat jumped and glided back when the Session overview opened.

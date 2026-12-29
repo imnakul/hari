@@ -4,13 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SessionPane, type SessionPaneProps } from "./SessionPane";
 import { clearComposerDraft, setComposerDraft } from "../model/draftCache";
+import { readReplyPicks } from "../model/replyPicks";
 
 const probes = vi.hoisted(() => ({
   pick: vi.fn(),
   transcript: vi.fn(),
   runs: [],
 }));
-vi.mock("./Composer", () => ({ Composer: () => null }));
 vi.mock("../hooks/useFileDrop", () => ({ useFileDrop: () => false }));
 vi.mock("../model/attachments", async (original) => ({
   ...(await original<typeof import("../model/attachments")>()),
@@ -152,13 +152,20 @@ it("keeps the same input, current draft and attachments when a question appears 
   pane.onSubmit = vi.fn();
   render(pane);
   const input = field();
-  const inputProps = Object.entries(input).find(([key]) =>
-    key.startsWith("__reactProps"),
-  )![1];
-  act(() => inputProps.onChange({ target: { value: "Fresh draft" } }));
-  await act(async () =>
+  act(() => {
+    input.value = "Fresh draft";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() =>
     container
-      .querySelector<HTMLButtonElement>('[aria-label="Attach files"]')!
+      .querySelector<HTMLButtonElement>(
+        '[aria-label="Add files or choose a mode"]',
+      )!
+      .click(),
+  );
+  await act(async () =>
+    [...document.querySelectorAll<HTMLButtonElement>("[data-composer-plus] button")]
+      .find((button) => button.textContent?.startsWith("Upload file"))!
       .click(),
   );
   const questioned = {
@@ -192,6 +199,55 @@ it("keeps the same input, current draft and attachments when a question appears 
   expect(pane.onSubmit).toHaveBeenCalledWith("chat", "Fresh draft", [
     expect.objectContaining({ id: "file" }),
   ]);
+});
+
+it("gives a Sakha the normal message box, without the modes it handles itself (L-596)", () => {
+  const pane = props();
+  pane.onSendAsTask = vi.fn();
+  pane.onTasksToggle = vi.fn();
+  render(pane);
+  expect(container.querySelector("[data-composer-box]")).not.toBeNull();
+  act(() =>
+    container
+      .querySelector<HTMLButtonElement>(
+        '[aria-label="Add files or choose a mode"]',
+      )!
+      .click(),
+  );
+  const rows = [
+    ...document.querySelectorAll("[data-composer-plus] button"),
+  ].map((row) => row.textContent ?? "");
+  expect(rows.some((row) => row.startsWith("Upload file"))).toBe(true);
+  for (const mode of ["Plan", "Operator", "Orchestrator", "Tasks", "Visual"]) {
+    expect(rows.filter((row) => row.startsWith(mode))).toEqual([]);
+  }
+});
+
+it.each(["/compact", "/plan the week", "/btw why"])(
+  "sends %s to a Sakha as written (L-596)",
+  (draft) => {
+    setComposerDraft("chat", draft);
+    const pane = props();
+    pane.onSubmit = vi.fn();
+    render(pane);
+    act(() =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.click(),
+    );
+    expect(pane.onSubmit).toHaveBeenCalledWith("chat", draft, []);
+  },
+);
+
+it("writes a ticked reply option into the Sakha's message (L-596)", () => {
+  const pane = props();
+  pane.session.blocks = [
+    { id: "user", role: "user", text: "Hello" },
+    { id: "reply", role: "assistant", text: "1. Which?\n   - A. One\n   - B. Two" },
+  ];
+  render(pane);
+  const picks = readReplyPicks("chat")!;
+  expect(picks.blockIds.has("reply")).toBe(true);
+  act(() => picks.toggle("1", "B"));
+  expect(field().value).toContain("1B");
 });
 
 it("routes transcript quotes to the Sakha draft", () => {

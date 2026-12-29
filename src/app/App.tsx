@@ -309,6 +309,9 @@ import {
   zoomOutUiScale,
 } from "../features/settings/model/uiScale";
 import { resolveZoomKeybinding } from "../features/settings/model/zoomKeybinding";
+import { openWebLink } from "../features/browser/model/openWebLink";
+import type { FollowedItem } from "../features/following/model/followItem";
+import { subscribeOpenFollowed } from "../features/following/model/openFollowed";
 import { subscribeOpenInBrowser, subscribeShowBrowser } from "../features/browser/model/browserRequest";
 import { parseShareOpenTarget, SHARE_OPEN_EVENT } from "../features/mobile/model/mobileShare";
 import {
@@ -1276,6 +1279,10 @@ const LinkedWorkItemPanel = lazySurface(async () => {
   const module = await import("../features/inbox/ui/InboxView");
   return { default: module.LinkedWorkItemPanel };
 });
+const FollowedBuildPanel = lazySurface(async () => {
+  const module = await import("../features/following/ui/FollowedBuildPanel");
+  return { default: module.FollowedBuildPanel };
+});
 const SessionBoardView = lazySurface(async () => {
   const module = await import("../features/session-board/ui/SessionBoardView");
   return { default: module.SessionBoardView };
@@ -1354,7 +1361,8 @@ const BrowserSidePanel = lazySurface(
 );
 
 type LinkedWorkItemPanelState = {
-  item: LinkedWorkItem;
+  /** Fork (L-589): or a followed build. */
+  item: LinkedWorkItem | FollowedItem;
   sessionId: string;
   cwd: string;
 };
@@ -2786,7 +2794,10 @@ function Workspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sakhaViewId, sakhasSnap]);
   const activeTabSessionIds = activeTab ? leafIds(activeTab.layout) : [];
-  const activeLinkedWorkItemPanel = activeTab
+  // Fork (L-589): an open Sakha covers the tabs and has its own panel.
+  const activeLinkedWorkItemPanel = sakhaViewId
+    ? (linkedWorkItemPanels.get(sakhaViewId) ?? null)
+    : activeTab
     ? (linkedWorkItemPanels.get(activeTab.focusedId) ??
       [...linkedWorkItemPanels.values()]
         .reverse()
@@ -2800,10 +2811,10 @@ function Workspace({
   useEffect(() => {
     const openSessionIds = new Set(tabs.flatMap((tab) => leafIds(tab.layout)));
     setLinkedWorkItemPanels((current) => {
-      if ([...current.keys()].every((id) => openSessionIds.has(id))) {
-        return current;
-      }
-      return new Map([...current].filter(([id]) => openSessionIds.has(id)));
+      const stays = (id: string) =>
+        openSessionIds.has(id) || Boolean(sakhaForSession(id));
+      if ([...current.keys()].every(stays)) return current;
+      return new Map([...current].filter(([id]) => stays(id)));
     });
   }, [tabs]);
 
@@ -16666,6 +16677,39 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
     [inboxPaneSessionId, onOpenInbox, sidebarCwd],
   );
 
+  // Fork (L-589): a followed pull request or build opens beside the chat it
+  // was clicked in; only its link icon leaves Hari.
+  const onOpenFollowed = useCallback(
+    ({ item, sessionId }: { item: FollowedItem; sessionId: string }) => {
+      const inView =
+        sakhaViewIdRef.current === sessionId ||
+        tabsRef.current.some((tab) => leafIds(tab.layout).includes(sessionId));
+      if (!inView) {
+        openWebLink(item.url);
+        return;
+      }
+      linkedWorkItemPanelRequest.current += 1;
+      const { target } = item;
+      setLinkedWorkItemPanels((current) => {
+        const next = new Map(current);
+        next.delete(sessionId);
+        next.set(sessionId, {
+          item:
+            target.kind === "pr"
+              ? { kind: "pr", repo: target.repo, number: target.number, url: item.url }
+              : item,
+          sessionId,
+          cwd:
+            sessionsRef.current.find((session) => session.id === sessionId)
+              ?.cwd ?? item.cwd,
+        });
+        return next;
+      });
+    },
+    [],
+  );
+  useEffect(() => subscribeOpenFollowed(onOpenFollowed), [onOpenFollowed]);
+
   const onOpenLinkedWorkItem = useCallback(
     (item: LinkedWorkItem, sessionId: string) => {
       const request = linkedWorkItemPanelRequest.current + 1;
@@ -19880,37 +19924,44 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
                               </div>
                             </div>
                           </div>
-                          {[...linkedWorkItemPanels.values()].map((panel) => (
-                            <LinkedWorkItemPanel
-                              repairSessions={repairSessions}
-                              onRepairChecks={onRepairChecks}
-                              onOpenSession={(sessionId) => {
-                                closeLinkedWorkItemPanel(panel.sessionId);
-                                onOpenInboxSession(sessionId);
-                              }}
-                              key={panel.sessionId}
-                              target={panel.item}
-                              cwd={panel.cwd}
-                              recents={recents}
-                              visible={
-                                !searchViewOpen &&
-                                !settingsOpen &&
-                                !inboxViewOpen &&
-                                !recordsViewOpen &&
-                                !automationsViewOpen &&
-                                !whiteboardViewOpen &&
-                                !clickupViewOpen &&
-                                !shareViewOpen &&
-                                !browserViewOpen &&
-                                !sakhaViewId &&
-                                activeLinkedWorkItemPanel?.sessionId ===
-                                  panel.sessionId
-                              }
-                              onClose={() =>
-                                closeLinkedWorkItemPanel(panel.sessionId)
-                              }
-                            />
-                          ))}
+                          {[...linkedWorkItemPanels.values()].map((panel) => {
+                            const visible =
+                              !searchViewOpen &&
+                              !settingsOpen &&
+                              !inboxViewOpen &&
+                              !recordsViewOpen &&
+                              !automationsViewOpen &&
+                              !whiteboardViewOpen &&
+                              !clickupViewOpen &&
+                              !shareViewOpen &&
+                              !browserViewOpen &&
+                              activeLinkedWorkItemPanel?.sessionId === panel.sessionId;
+                            const onClose = () => closeLinkedWorkItemPanel(panel.sessionId);
+                            return "target" in panel.item ? (
+                              <FollowedBuildPanel
+                                key={panel.sessionId}
+                                item={panel.item}
+                                cwd={panel.cwd}
+                                visible={visible}
+                                onClose={onClose}
+                              />
+                            ) : (
+                              <LinkedWorkItemPanel
+                                repairSessions={repairSessions}
+                                onRepairChecks={onRepairChecks}
+                                onOpenSession={(sessionId) => {
+                                  closeLinkedWorkItemPanel(panel.sessionId);
+                                  onOpenInboxSession(sessionId);
+                                }}
+                                key={panel.sessionId}
+                                target={panel.item}
+                                cwd={panel.cwd}
+                                recents={recents}
+                                visible={visible}
+                                onClose={onClose}
+                              />
+                            );
+                          })}
                           {browserPanelOpen || browserPanelMounted ? (
                             <BrowserSidePanel
                               open={browserPanelOpen}

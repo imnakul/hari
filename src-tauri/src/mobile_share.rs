@@ -685,7 +685,7 @@ pub fn mobile_share_storage(app: AppHandle) -> Result<Value, String> {
 
 /// Free bytes on the disk holding `dir`; None when it can't be told.
 #[cfg(windows)]
-fn free_space(dir: &Path) -> Option<u64> {
+pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -704,7 +704,7 @@ fn free_space(dir: &Path) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn free_space(_dir: &Path) -> Option<u64> {
+pub(crate) fn free_space(_dir: &Path) -> Option<u64> {
     None
 }
 

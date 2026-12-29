@@ -7,7 +7,6 @@ const RAIL_PINNED_KEY = "hari.projectRailPinned";
 const ARCHIVED_KEY = "hari.archivedProjects";
 const ARCHIVED_CHANGED = "hari:archived-projects-changed";
 const PROJECT_PATHS_CHANGED = "hari:project-paths-changed";
-const MAX = 20;
 
 export type RecentProject = {
   path: string;
@@ -78,12 +77,29 @@ export function rememberProject(path: string): RecentProject[] {
   if (normalized === "~" || isScratchChatFolder(normalized)) return loadRecents();
   dropArchived(normalized);
   const prev = loadRecents().filter((p) => !sameProjectPath(p.path, normalized));
-  const next = [{ path: normalized, openedAt: Date.now() }, ...prev].slice(
-    0,
-    MAX,
-  );
+  // Fork (L-597): no limit. The sidebar is drawn from this list, so cutting it
+  // took projects away; only Archive and Delete may remove one.
+  const next = [{ path: normalized, openedAt: Date.now() }, ...prev];
   save(next);
   return next;
+}
+
+/** Puts projects back at the end of the list, skipping listed and archived ones. */
+export function restoreProjects(paths: string[]): number {
+  const recents = loadRecents();
+  const known = new Set(
+    [...recents, ...loadArchivedProjects()].map((item) => pathKey(item.path)),
+  );
+  const added: RecentProject[] = [];
+  for (const raw of paths) {
+    const path = normalize(raw);
+    const key = pathKey(path);
+    if (known.has(key) || !looksLikeProject(path)) continue;
+    known.add(key);
+    added.push({ path, openedAt: 0 });
+  }
+  if (added.length > 0) save([...recents, ...added]);
+  return added.length;
 }
 
 function replacePath(paths: string[], from: string, to: string): string[] {

@@ -12,10 +12,7 @@ const probes = vi.hoisted(() => ({
   runs: [],
 }));
 
-vi.mock("./Composer", () => ({ Composer: () => null }));
-vi.mock("../../sakhas/ui/SakhaComposer", () => ({
-  SakhaComposer: probes.composer,
-}));
+vi.mock("./Composer", () => ({ Composer: probes.composer }));
 vi.mock("./SessionReview", () => ({
   SessionReview: probes.review,
 }));

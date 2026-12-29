@@ -4634,6 +4634,11 @@ pub(crate) fn gh_checked(root: &Path, args: &[&str]) -> Result<String, String> {
     gh_run(root, args, false)
 }
 
+/// For commands that print nothing when they worked.
+pub(crate) fn gh_quiet(root: &Path, args: &[&str]) -> Result<String, String> {
+    gh_run(root, args, true)
+}
+
 struct GitHubRateLimitBackoff {
     until: SystemTime,
     error: String,

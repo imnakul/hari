@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { newSession } from "../../sessions/model/session";
 import { clearComposerDraft } from "../../sessions/model/draftCache";
 import type { FloatingSakhaView } from "../model/floatingSakha";
+import { readReplyPicks } from "../../sessions/model/replyPicks";
 import { FloatingSakhaChat } from "./FloatingSakhaChat";
 
 const native = vi.hoisted(() => ({
@@ -135,6 +136,24 @@ it("shows this window's Sakha with its status beneath the name", async () => {
   expect(
     container.querySelector('[aria-label="Message Captain"]'),
   ).not.toBeNull();
+});
+
+it("writes a ticked reply option into the message field (L-596)", async () => {
+  const view = snapshot(0);
+  view.session!.blocks = [
+    { id: "ask", role: "user", text: "Hello" },
+    { id: "answer", role: "assistant", text: "1. Which?\n   - A. One\n   - B. Two" },
+  ];
+  native.invoke.mockImplementation(async (command) =>
+    command === "sakha_chat_state" ? view : undefined,
+  );
+  await render();
+  const picks = readReplyPicks("chat-a")!;
+  expect(picks.blockIds.has("answer")).toBe(true);
+  act(() => picks.toggle("1", "B"));
+  expect(
+    container.querySelector<HTMLTextAreaElement>('[aria-label="Message Captain"]')!.value,
+  ).toContain("1B");
 });
 
 it("lists every Sakha beside the chat and switches or adds from there", async () => {

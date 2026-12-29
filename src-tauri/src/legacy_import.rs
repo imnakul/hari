@@ -401,7 +401,7 @@ impl Context {
 
 /// The base folders Tauri puts app folders in: roaming data, local data and
 /// config (the same folder on some systems).
-fn base_dirs() -> Vec<PathBuf> {
+pub(crate) fn base_dirs() -> Vec<PathBuf> {
     let env = |key: &str| {
         std::env::var_os(key)
             .filter(|v| !v.is_empty())

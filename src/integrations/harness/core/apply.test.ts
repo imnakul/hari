@@ -9,6 +9,7 @@ import {
   acknowledgeSakhaMessage,
   enqueueSakhaMessage,
 } from "../../../features/sakhas/model/sakhaMessaging";
+import { shipsFromInput } from "./preview";
 import { previewFromTool } from "../providers/claude/claudeProtocol";
 import {
   appendUser,
@@ -29,6 +30,31 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("commands that open a pull request (L-589)", () => {
+  it("keeps what the whole command ships through later updates", () => {
+    const base = appendUser(newSession("claude", "/tmp"), "Ship it");
+    const started = applyHarnessEvent(base, {
+      type: "tool.started",
+      callId: "t1",
+      title: "cd /c/app",
+      kind: "execute",
+      status: "pending",
+    });
+    const known = applyHarnessEvent(started, {
+      type: "tool.updated",
+      callId: "t1",
+      ...shipsFromInput({ command: "cd /c/app\ngh pr create --fill" }),
+    });
+    const done = applyHarnessEvent(known, {
+      type: "tool.updated",
+      callId: "t1",
+      status: "completed",
+      detail: "https://github.com/me/app/pull/29",
+    });
+    expect(done.blocks.at(-1)?.tool).toMatchObject({ title: "cd /c/app", ships: "pr" });
+  });
 });
 
 describe("background tasks when a reply ends (L-365)", () => {

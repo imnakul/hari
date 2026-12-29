@@ -508,12 +508,14 @@ export function InboxPrChecks({
   cwd = "",
   repo = "",
   repair,
+  label = "Pull request checks",
 }: {
   view: GithubPrChecksView;
   onRefresh: () => void;
   cwd?: string;
   repo?: string;
   repair?: CheckRepair;
+  label?: string;
 }) {
   const { checks, loading, refreshing, error, stale } = view;
   const repairGroups = useCheckRepairs(cwd, repo, repair?.number, view);
@@ -598,7 +600,7 @@ export function InboxPrChecks({
   return (
     <section
       data-inbox-pr-checks
-      aria-label="Pull request checks"
+      aria-label={label}
       className="@container/checks flex min-w-0 flex-col gap-2"
     >
       <div className="mb-3 flex min-w-0 flex-wrap items-start justify-between gap-3 px-2">

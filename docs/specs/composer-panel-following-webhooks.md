@@ -69,7 +69,7 @@ A button beside Browser in the chat composer opens a panel above it. It shows th
 1. Ask a chat for something with steps to test: the number appears; the panel opens smoothly upward and is not full width.
 2. Add a line, press Enter, add another; tick one and undo it.
 3. "Doesn't work" puts the text in the composer; from Project scope it opens the other chat.
-4. Open a pull request or push a release from a chat: it shows under Following, then an alert comes when it ends.
+4. Open a pull request or push a release from a chat: it shows under Following, then an alert comes when it ends. Clicking it opens it beside the chat; the link icon opens the browser.
 5. Set up the tunnel as above; Save and test says it leads to this Hari; the repository says "Connected".
 6. The phone's task list has no "To check" items.
 

@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveProjectLocation } from "../../../platform/tauri/fs";
+import { archiveProject, loadRecents, rememberProject } from "./recents";
 import {
   forgetProjectLocation,
   rememberProjectLocation,
+  restoreDroppedProjects,
   synchronizeProjectLocation,
 } from "./projectLocation";
 
@@ -77,5 +79,29 @@ describe("project location synchronization", () => {
       "/work/repo",
       undefined,
     );
+  });
+});
+
+// Fork (L-597)
+describe("projects the old limit dropped", () => {
+  it("come back once, but not deleted or archived ones", async () => {
+    for (const name of ["kept", "dropped", "deleted", "archived"]) {
+      vi.mocked(resolveProjectLocation).mockResolvedValueOnce({
+        path: `/work/${name}`,
+        identity: `unix:1:${name}`,
+      });
+      await rememberProjectLocation(`/work/${name}`);
+    }
+    rememberProject("/work/kept");
+    forgetProjectLocation("/work/deleted");
+    archiveProject("/work/archived");
+
+    expect(restoreDroppedProjects()).toBe(1);
+    expect(loadRecents().map((item) => item.path)).toEqual([
+      "/work/kept",
+      "/work/dropped",
+    ]);
+    localStorage.setItem("hari.recentProjects", "[]");
+    expect(restoreDroppedProjects()).toBe(0);
   });
 });

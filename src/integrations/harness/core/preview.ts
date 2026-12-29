@@ -1,4 +1,4 @@
-import type { ToolPreview, ToolPreviewKind, ToolPreviewLine } from "../../../features/sessions/model/session";
+import type { CommandShips, ToolPreview, ToolPreviewKind, ToolPreviewLine } from "../../../features/sessions/model/session";
 import { displayPath } from "../../../shared/lib/paths";
 import {
   formatShellIntent,
@@ -240,6 +240,22 @@ export function extractShellCommand(...values: unknown[]): string | undefined {
     }
   }
   return undefined;
+}
+
+const OPENS_PR = /(?:^|[;&|(!])\s*(?:\w+=\S+\s+)*gh\s+pr\s+create\b/m;
+const PUSHES = /(?:^|[;&|(!])\s*(?:\w+=\S+\s+)*git\s[^\n;&|]*\bpush\b/m;
+
+/**
+ * Fork (L-589): a shell row's title keeps only the first line of its command,
+ * so what later lines open or push is noted beside it, for Following.
+ */
+export function shipsFromInput(input: unknown): { ships?: CommandShips } {
+  const command = extractShellCommand(input);
+  if (!command) return {};
+  const pr = OPENS_PR.test(command);
+  const push = PUSHES.test(command);
+  if (!pr && !push) return {};
+  return { ships: pr && push ? "both" : pr ? "pr" : "push" };
 }
 
 /** The skill a Skill tool is invoking, if the harness sent it. */

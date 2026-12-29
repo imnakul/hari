@@ -271,6 +271,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "claude tools connections oauth authenticate login add remove",
   },
   {
+    id: "cloud-backup",
+    section: "storage",
+    label: "Backup to GitHub",
+    keywords:
+      "backup restore daily schedule time password encrypted private repository data chats",
+  },
+  {
     id: "storage-attachments",
     section: "storage",
     label: "Saved attachments",

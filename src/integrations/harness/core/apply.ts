@@ -1,4 +1,5 @@
 import type {
+  CommandShips,
   AgentRunMeta,
   AgentStep,
   Attachment,
@@ -109,6 +110,7 @@ export function applyHarnessEvent(
         streaming: true,
         agentModel: event.agentModel,
         startedAt: event.startedAt,
+        ships: event.ships,
         ...(event.background ? { background: true } : {}),
       });
     case "tool.updated":
@@ -123,6 +125,7 @@ export function applyHarnessEvent(
         streaming: event.status !== "completed" && event.status !== "failed",
         agentModel: event.agentModel,
         durationMs: event.durationMs,
+        ships: event.ships,
       });
     case "agent.step":
       return recordAgentStep(session, event);
@@ -1290,6 +1293,7 @@ function upsertTool(
     background?: boolean;
     startedAt?: number;
     durationMs?: number;
+    ships?: CommandShips;
   },
 ): Session {
   const index = findToolIndex(session, patch);
@@ -1319,6 +1323,7 @@ function upsertTool(
         ...(preview ? { preview } : {}),
         ...(patch.paths ? { paths: patch.paths } : {}),
         ...(patch.background ? { background: true } : {}),
+        ...(patch.ships ? { ships: patch.ships } : {}),
         ...toolTimes(patch),
       },
     });
@@ -1340,6 +1345,7 @@ function upsertTool(
   const kind = patch.kind ?? prev.tool?.kind;
   const status = patch.status ?? prev.tool?.status;
   const paths = patch.paths ?? prev.tool?.paths;
+  const ships = patch.ships ?? prev.tool?.ships;
   const agentName = prev.agentRun?.steps.length ? prev.agentRun.name : label;
   // The first start stands: the saved copy of a call can repeat it later.
   const times = toolTimes({
@@ -1354,6 +1360,7 @@ function upsertTool(
     prev.tool?.status === status &&
     prev.tool?.detail === detail &&
     prev.tool?.paths === paths &&
+    prev.tool?.ships === ships &&
     prev.tool?.startedAt === times.startedAt &&
     prev.tool?.durationMs === times.durationMs &&
     (!patch.agentModel || prev.agentRun?.model === patch.agentModel) &&
@@ -1387,6 +1394,7 @@ function upsertTool(
       ...(preview ? { preview } : {}),
       ...(paths ? { paths } : {}),
       ...(prev.tool?.background ? { background: true } : {}),
+      ...(ships ? { ships } : {}),
       ...times,
     },
   };

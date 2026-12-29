@@ -4,6 +4,7 @@ import { claudeMeasurement, finiteCount } from "../../../../features/debug-inspe
 import { parseClaudeContextUsage } from "./claudeProtocol";
 import type { NativeContextBreakdown } from "../../../../features/sessions/model/contextBreakdown";
 import { TurnNotReadyError } from "../../core/types";
+import { shipsFromInput } from "../../core/preview";
 import {
   nativeModelId,
   resolveModel,
@@ -1588,6 +1589,7 @@ function handleStreamEvent(live: Live, rec: Record<string, unknown>): void {
         : {}),
       status: isAgentToolName(tool.name) ? "in_progress" : "pending",
       preview: previewFromTool(tool.name, tool.input),
+      ...shipsFromInput(tool.input),
     });
     emitTaskListIfNeeded(live, tool.name, tool.input);
     return;
@@ -1614,6 +1616,7 @@ function handleStreamEvent(live: Live, rec: Record<string, unknown>): void {
       status: "pending",
       detail: summarizeToolRequest(tool.name, parsed),
       preview: previewFromTool(tool.name, parsed),
+      ...shipsFromInput(parsed),
     });
     emitTaskListIfNeeded(live, tool.name, parsed);
     return;
@@ -1695,6 +1698,7 @@ function handleAssistant(live: Live, rec: Record<string, unknown>): void {
             : {}),
           status: isAgentToolName(streamed.name) ? "in_progress" : "pending",
           preview: previewFromTool(streamed.name, use.input),
+          ...shipsFromInput(use.input),
         });
         emitTaskListIfNeeded(live, streamed.name, use.input);
       }
@@ -1722,6 +1726,7 @@ function handleAssistant(live: Live, rec: Record<string, unknown>): void {
         : {}),
       status: isAgentToolName(tool.name) ? "in_progress" : "pending",
       preview: previewFromTool(tool.name, tool.input),
+      ...shipsFromInput(tool.input),
     });
     if (use.name === "ExitPlanMode") {
       const plan = extractExitPlanModePlan(use.input);
@@ -2115,6 +2120,7 @@ function applyKnownToolInput(
     kind: toolKindFromName(toolName),
     status: "pending",
     preview: previewFromTool(toolName, input),
+    ...shipsFromInput(input),
   });
 }
 

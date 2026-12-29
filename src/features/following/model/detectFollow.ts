@@ -6,6 +6,16 @@ const RUN_URL = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)
 const PUSHED_TO = /^To (?:https:\/\/(?:[^@\s/]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([\w.-]+\/[\w.-]+?)(?:\.git)?\/?\s*$/;
 const NEW_TAG = /^\s*\*\s+\[new tag\]\s+(\S+)\s+->\s+(\S+)/;
 
+/** `gh pr create` prints the new link alone on its last line. */
+function openedPr(output: string): RegExpExecArray | null {
+  const alone = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^https:\S+$/.test(line) && PR_URL.test(line))
+    .pop();
+  return PR_URL.exec(alone ?? output);
+}
+
 /**
  * Pull requests opened and tags pushed by commands of the last turn. Reads the
  * commands' own output, so a file that only mentions `git push` never counts.
@@ -22,11 +32,14 @@ export function detectFollows(blocks: readonly Block[]): FollowTarget[] {
     if (!tool || tool.kind !== "execute" || tool.status === "failed") continue;
     const command = tool.title ?? "";
     const output = tool.detail ?? "";
-    if (/\bgh\s+pr\s+create\b/.test(command)) {
-      const pr = PR_URL.exec(output);
+    // The title holds only a command's first line; `ships` knows the rest.
+    const opens = tool.ships === "pr" || tool.ships === "both";
+    const pushes = tool.ships === "push" || tool.ships === "both";
+    if (opens || /\bgh\s+pr\s+create\b/.test(command)) {
+      const pr = openedPr(output);
       if (pr) add({ kind: "pr", repo: pr[1]!, number: Number(pr[2]) });
     }
-    if (!/\bgit\b/.test(command) && !/\bpush\b/.test(command)) continue;
+    if (!pushes && !/\bgit\b/.test(command) && !/\bpush\b/.test(command)) continue;
     let repo: string | null = null;
     for (const line of output.split(/\r?\n/)) {
       const to = PUSHED_TO.exec(line);

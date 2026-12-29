@@ -1,4 +1,5 @@
 import { TurnNotReadyError } from "../../core/types";
+import { shipsFromInput } from "../../core/preview";
 import { nativeModelId } from "../../../../features/sessions/model/models";
 import { taskListFromToolInput } from "../../../../features/sessions/model/taskList";
 import { normalizeProjectPath } from "../../../../features/projects/model/recents";
@@ -1262,6 +1263,7 @@ function upsertTool(
       kind: toolKindFromName(name),
       status: "pending",
       preview: previewFromTool(name, input),
+      ...shipsFromInput(input),
     });
     emitTaskListIfNeeded(live, tool);
   } else if (Object.keys(input).length > 0) {
@@ -1285,6 +1287,7 @@ function updateTool(
     status: "pending",
     detail: summarizeToolRequest(tool.name, tool.input),
     preview: previewFromTool(tool.name, tool.input),
+    ...shipsFromInput(tool.input),
   });
   emitTaskListIfNeeded(live, tool);
 }

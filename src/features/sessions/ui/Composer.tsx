@@ -316,6 +316,11 @@ type Props = {
   compact?: boolean;
   placeholder?: string;
   inputAriaLabel?: string;
+  /**
+   * Fork (L-596): a Sakha's chat. It always has app access, plans and rotates
+   * its thread by itself, so those modes and commands are left out here.
+   */
+  agentChat?: boolean;
   disabled?: boolean;
   allowedModelHarnesses?: readonly HarnessId[];
   harness: HarnessId;
@@ -504,6 +509,7 @@ export function Composer({
   compact = false,
   placeholder,
   inputAriaLabel,
+  agentChat = false,
   disabled = false,
   harness,
   model,
@@ -785,18 +791,18 @@ export function Composer({
       remote
         ? [...(remoteFeatures?.plan ? [PLAN_COMMAND] : []), COMPACT_COMMAND]
         : [
-            SESSION_FOLDER_COMMAND,
+            ...(agentChat ? [] : [SESSION_FOLDER_COMMAND]),
             MCP_COMMAND,
-            OPERATOR_COMMAND,
+            ...(agentChat ? [] : [OPERATOR_COMMAND]),
             ...(onTasksToggle ? [TASKS_COMMAND] : []),
             ...(onVisualMode ? [VISUAL_COMMAND] : []),
             WHITEBOARD_COMMAND,
             RESOURCES_COMMAND,
-            ...(hideTopBar ? [] : [ORCHESTRATOR_COMMAND]),
-            PLAN_COMMAND,
+            ...(hideTopBar || agentChat ? [] : [ORCHESTRATOR_COMMAND]),
+            ...(agentChat ? [] : [PLAN_COMMAND]),
             ...(canSaveDraft && onSaveDraft ? [DRAFT_COMMAND] : []),
-            COMPACT_COMMAND,
-            ...(supportsBtwHarness(harness) ? [BTW_COMMAND] : []),
+            ...(agentChat ? [] : [COMPACT_COMMAND]),
+            ...(supportsBtwHarness(harness) && !agentChat ? [BTW_COMMAND] : []),
             ...skills.filter(
               (skill) =>
                 ![OPERATOR_COMMAND.name, TASKS_COMMAND.name, VISUAL_COMMAND.name, WHITEBOARD_COMMAND.name, RESOURCES_COMMAND.name, "sakha", "hari"].includes(
@@ -818,6 +824,7 @@ export function Composer({
       remote,
       remoteFeatures?.plan,
       hideTopBar,
+      agentChat,
       canSaveDraft,
       onSaveDraft,
     ],
@@ -904,7 +911,8 @@ export function Composer({
   }, [draft, sessionId, syncHasValue]);
 
   // A leading mode command in the text shows the same pill as picking the mode.
-  const operatorThreadEnabled = !remote && operatorEnabledInThread(blocks);
+  const operatorThreadEnabled =
+    !remote && !agentChat && operatorEnabledInThread(blocks);
   const tasksThreadEnabled = !remote && tasksEnabledInThread(blocks);
   const visualThreadEnabled = !remote && visualMode === "on";
   // Fork (L-466): why Tasks cannot be switched on here (App refuses the same
@@ -1954,7 +1962,7 @@ export function Composer({
       openSessionFolderPicker();
       return;
     }
-    if (isCompactCommand(value)) {
+    if (isCompactCommand(value) && !agentChat) {
       if (!onCompactContext?.()) return;
       if (!ref.current) return;
       pasteGenerationRef.current += 1;
@@ -1971,13 +1979,15 @@ export function Composer({
       return;
     }
 
-    const command = consumePlanCommand(
-      folderCommand.matched && sessionFolderSelected
-        ? folderCommand.text
-        : value,
-    );
+    const command = agentChat
+      ? { text: value, planning: false }
+      : consumePlanCommand(
+          folderCommand.matched && sessionFolderSelected
+            ? folderCommand.text
+            : value,
+        );
     const orchestratorCommand =
-      !remote && !hideTopBar && !command.planning
+      !remote && !hideTopBar && !agentChat && !command.planning
         ? consumeOrchestratorCommand(command.text)
         : { text: command.text, matched: false };
     const text = isNativeCommandPrompt(orchestratorCommand.text, harness)
@@ -2142,6 +2152,7 @@ export function Composer({
 
     if (
       e.key === " " &&
+      !agentChat &&
       runsSessionFolderCommandOnSpace({
         text: e.currentTarget.value,
         selectionStart: e.currentTarget.selectionStart,
@@ -3073,7 +3084,7 @@ export function Composer({
                       </span>
                     </span>
                   </button>
-                  {!remote || remoteFeatures?.plan ? (
+                  {(!remote || remoteFeatures?.plan) && !agentChat ? (
                     <button
                       type="button"
                       aria-pressed={planActive}
@@ -3103,7 +3114,7 @@ export function Composer({
                       ) : null}
                     </button>
                   ) : null}
-                  {!remote ? (
+                  {!remote && !agentChat ? (
                     <button
                       type="button"
                       aria-pressed={operatorActive}
@@ -3222,7 +3233,7 @@ export function Composer({
                       ) : null}
                     </button>
                   ) : null}
-                  {!remote && !hideTopBar && (
+                  {!remote && !hideTopBar && !agentChat && (
                     <button
                       type="button"
                       aria-pressed={orchestrationActive}

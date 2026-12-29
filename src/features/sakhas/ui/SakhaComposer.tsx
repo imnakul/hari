@@ -22,6 +22,8 @@ import {
   getComposerDraft,
   setComposerDraft,
 } from "../../sessions/model/draftCache";
+import type { Block } from "../../sessions/model/session";
+import { useReplyPicks } from "../../sessions/ui/useReplyPicks";
 import { useFileDrop } from "../../sessions/hooks/useFileDrop";
 import { resizeComposer } from "../../sessions/model/composerResize";
 import { useComposerAutocorrect } from "../../settings/model/displayPrefs";
@@ -75,6 +77,11 @@ type Props = {
   controls?: ReactNode;
   /** Sits beside attach and emoji, on the left under the input. */
   tools?: ReactNode;
+  /**
+   * Fork (L-573, L-596): the chat whose reply options are ticked into this
+   * field, under the id its transcript carries.
+   */
+  replyPicks?: { sessionId: string; blocks: Block[]; blocked: boolean };
 };
 
 /**
@@ -97,6 +104,7 @@ export function SakhaComposer({
   onStop,
   controls,
   tools,
+  replyPicks,
 }: Props) {
   const [text, setText] = useState(() => getComposerDraft(sessionId) ?? "");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -171,6 +179,16 @@ export function SakhaComposer({
     setComposerDraft(sessionId, next);
     onDraftChange?.(next);
   };
+  useReplyPicks({
+    ...(replyPicks ? { sessionId: replyPicks.sessionId } : {}),
+    blocks: replyPicks?.blocks,
+    blocked: !enabled || submitting || !!replyPicks?.blocked,
+    text,
+    apply: (next) => {
+      update(next);
+      field.current?.focus();
+    },
+  });
   const emojiButton = useRef<HTMLButtonElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   // Where the pick goes: the field's selection when the picker opened.

@@ -17,6 +17,7 @@ Small tasks have no spec (see the tier table in `docs/WORKING-AGREEMENT.md`).
 
 | Created (IST) | Spec | Notes |
 |---|---|---|
+| 2026-12-29 22:15 | [Review — Encrypted backup of Hari's data to GitHub (L-598)](github-backup-plan.md) | Daily at a set time and on demand: one encrypted file in a private repository, the newest 5 kept, with restore. Built; desktop check pending. |
 | 2026-12-29 15:20 | [Review — Settings survive a wiped browser storage (L-591)](settings-backup-plan.md) | Settings are also kept in a file and come back when the browser storage is empty; the daily config backup includes it. Built; desktop check pending. |
 | 2026-12-29 12:15 | [Review — Composer panel, following and webhooks (L-588 to L-590)](composer-panel-following-webhooks.md) | Tasks, To check and Following above the composer; pull requests and builds watched without AI; GitHub messages through the user's tunnel. Built; desktop check and tunnel set-up pending. |
 | 2026-12-29 11:25 | [Review — Image previews and folder links (L-586, L-587)](image-previews-and-folder-links.md) | Images named in replies show in place (setting), folder paths open, bare names are found in the folder the reply names. Built; desktop check pending. |

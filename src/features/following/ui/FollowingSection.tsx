@@ -1,13 +1,13 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
-import { sameProjectPath } from "../../projects/model/recents";
 import { ExternalLink, Plus, X } from "../../../shared/ui/icons";
 import { RevealHeight } from "../../../shared/ui/RevealHeight";
-import { openWebLink } from "../../browser/model/openWebLink";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ChecksScope } from "../../checks/model/checkItems";
 import { parseFollowInput } from "../model/detectFollow";
 import { checkFollowed, followCandidates, type FollowCandidate } from "../model/followCheck";
-import { followId, followName, type FollowedItem, type FollowTarget } from "../model/followItem";
+import { followedFor, followId, followName, type FollowedItem, type FollowTarget } from "../model/followItem";
 import { follow, unfollow, useFollowedItems } from "../model/followStore";
+import { openFollowedBeside } from "../model/openFollowed";
 import {
   PANEL_ICON_BUTTON,
   PANEL_INPUT,
@@ -20,34 +20,43 @@ import { FollowStateIcon, followStateLabel } from "./FollowStateIcon";
 
 type Chat = { id: string; cwd: string };
 
-function FollowRow({ item }: { item: FollowedItem }): ReactElement {
+function FollowRow({ item, onOpen }: { item: FollowedItem; onOpen: () => void }): ReactElement {
   const name = followName(item.target);
   const review =
     item.review === "approved" ? "Approved" : item.review === "changes" ? "Changes requested" : "";
   const ended = item.state === "merged" || item.state === "closed";
-  const line = [(!ended && item.detail) || followStateLabel(item.state), review]
+  const line = [item.draft ? "Draft" : "", (!ended && item.detail) || followStateLabel(item.state), review]
     .filter(Boolean)
     .join(" · ");
   return (
     <li className="flex items-center gap-2 rounded-md py-1 pl-2 pr-1 hover:bg-content/5">
-      <FollowStateIcon state={item.state} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[12.5px] leading-snug text-content/85" title={item.title}>
-          {item.title === name ? name : `${name} ${item.title}`}
-        </p>
-        <p
-          className={`truncate text-[11px] ${item.problem ? "text-amber-500" : "text-content/45"}`}
-          title={item.problem ?? line}
-        >
-          {item.problem ? `Couldn’t check: ${item.problem}` : line}
-        </p>
-      </div>
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-content/50"
+        onClick={onOpen}
+      >
+        <FollowStateIcon state={item.state} />
+        <span className="min-w-0 flex-1">
+          <span
+            className="block truncate text-[12.5px] leading-snug text-content/85"
+            title={item.title}
+          >
+            {item.title === name ? name : `${name} ${item.title}`}
+          </span>
+          <span
+            className={`block truncate text-[11px] ${item.problem ? "text-amber-500" : "text-content/45"}`}
+            title={item.problem ?? line}
+          >
+            {item.problem ? `Couldn’t check: ${item.problem}` : line}
+          </span>
+        </span>
+      </button>
       <button
         type="button"
         className={PANEL_ICON_BUTTON}
         aria-label={`Open ${name} on GitHub`}
         title="Open on GitHub"
-        onClick={() => openWebLink(item.url)}
+        onClick={() => void openUrl(item.url)}
       >
         <ExternalLink aria-hidden className="size-3.5" strokeWidth={1.75} />
       </button>
@@ -94,9 +103,16 @@ function FollowPicker({
     };
   }, [chat.cwd]);
 
+  const severalRepos = new Set(found?.items.map((item) => item.target.repo)).size > 1;
   const open = found?.items.filter((item) => !followed.has(followId(item.target))) ?? [];
   const submit = (): void => {
-    const target = parseFollowInput(text, found?.repo ?? null);
+    // A bare number is most likely one of those listed, whichever of the
+    // project's repositories it is from.
+    const listed = found?.items.filter(
+      ({ target }) => target.kind === "pr" && `${target.number}` === text.trim().replace(/^#/, ""),
+    );
+    const target =
+      listed?.length === 1 ? listed[0].target : parseFollowInput(text, found?.repo ?? null);
     setWrong(!target);
     if (!target) return;
     onFollow(target);
@@ -151,6 +167,13 @@ function FollowPicker({
                   {item.target.kind === "pr" ? `${followName(item.target)} ` : ""}
                   {item.title}
                 </span>
+                {item.draft || severalRepos ? (
+                  <span className="max-w-[40%] shrink-0 truncate text-[11px] text-content/45">
+                    {[severalRepos ? item.target.repo.split("/")[1] : "", item.draft ? "Draft" : ""]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                ) : null}
               </button>
             </li>
           ))}
@@ -164,15 +187,16 @@ function FollowPicker({
 export function FollowingSection({
   chat,
   scope,
+  onLeave,
 }: {
   chat: Chat;
   scope: ChecksScope;
+  /** Called when an item opens beside the chat, so the list gets out of the way. */
+  onLeave: () => void;
 }): ReactElement {
   const all = useFollowedItems();
   const [picking, setPicking] = useState(false);
-  const items = all.filter((item) =>
-    scope === "session" ? item.sessionId === chat.id : sameProjectPath(item.cwd, chat.cwd),
-  );
+  const items = followedFor(all, chat, scope);
   const elsewhere = scope === "session" ? all.length - items.length : 0;
 
   const start = (target: FollowTarget, about?: { title: string; url: string }): void => {
@@ -205,7 +229,14 @@ export function FollowingSection({
       {items.length > 0 ? (
         <ul className="flex flex-col">
           {items.map((item) => (
-            <FollowRow key={item.id} item={item} />
+            <FollowRow
+              key={item.id}
+              item={item}
+              onOpen={() => {
+                openFollowedBeside({ item, sessionId: chat.id });
+                onLeave();
+              }}
+            />
           ))}
         </ul>
       ) : picking ? null : (

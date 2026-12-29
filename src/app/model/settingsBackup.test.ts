@@ -6,6 +6,7 @@ import {
   keepSettingsBackedUp,
   mergeSetting,
   needsRestore,
+  replaceSettings,
   RESTORED_KEY,
   restoreSettings,
   type SettingsBackup,
@@ -61,11 +62,11 @@ describe("restoring", () => {
   it("combines project lists by path, current first", () => {
     const merged = mergeSetting(
       "hari.recentProjects",
-      '[{"path":"E:/Dev/venu","openedAt":9}]',
-      '[{"path":"e:\\\\dev\\\\venu","openedAt":1},{"path":"E:/Dev/capkit","openedAt":2}]',
+      '[{"path":"E:/Dev/acme","openedAt":9}]',
+      '[{"path":"e:\\\\dev\\\\acme","openedAt":1},{"path":"E:/Dev/capkit","openedAt":2}]',
     );
     expect(JSON.parse(merged ?? "")).toEqual([
-      { path: "E:/Dev/venu", openedAt: 9 },
+      { path: "E:/Dev/acme", openedAt: 9 },
       { path: "E:/Dev/capkit", openedAt: 2 },
     ]);
   });
@@ -73,11 +74,11 @@ describe("restoring", () => {
   it("combines per-project records, the current entry winning", () => {
     const merged = mergeSetting(
       "hari:tab-group:colors",
-      '{"e:/dev/venu":"1"}',
-      '{"E:/Dev/venu":"5","e:/dev/capkit":"7"}',
+      '{"e:/dev/acme":"1"}',
+      '{"E:/Dev/acme":"5","e:/dev/capkit":"7"}',
     );
     expect(JSON.parse(merged ?? "")).toEqual({
-      "e:/dev/venu": "1",
+      "e:/dev/acme": "1",
       "e:/dev/capkit": "7",
     });
   });
@@ -108,5 +109,45 @@ describe("saving", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(save).toHaveBeenCalledTimes(2);
     stop();
+  });
+});
+
+describe("after a backup was restored", () => {
+  const backup = (entries: Record<string, string>) => ({ version: 1, entries });
+
+  it("makes the settings the backup's and leaves private values alone", () => {
+    localStorage.setItem("hari.themeHue", "10");
+    localStorage.setItem("hari.madeSince", "1");
+    localStorage.setItem("hari.mcpServers", "mine");
+    replaceSettings(localStorage, backup({ "hari.themeHue": "214" }));
+    expect(localStorage.getItem("hari.themeHue")).toBe("214");
+    expect(localStorage.getItem("hari.madeSince")).toBeNull();
+    expect(localStorage.getItem("hari.mcpServers")).toBe("mine");
+    expect(needsRestore(localStorage)).toBe(false);
+  });
+
+  it("never empties the settings, and puts them back when the storage is full", () => {
+    localStorage.setItem("hari.themeHue", "10");
+    expect(() => replaceSettings(localStorage, backup({}))).toThrow();
+    const store = {
+      get length() {
+        return localStorage.length;
+      },
+      key: (index: number) => localStorage.key(index),
+      getItem: (key: string) => localStorage.getItem(key),
+      removeItem: (key: string) => localStorage.removeItem(key),
+      setItem: (key: string, value: string) => {
+        if (value === "too big") throw new Error("full");
+        localStorage.setItem(key, value);
+      },
+    } as Storage;
+    expect(() =>
+      replaceSettings(
+        store,
+        backup({ "hari.a": "1", "hari.themeHue": "too big" }),
+      ),
+    ).toThrow("full");
+    expect(localStorage.getItem("hari.themeHue")).toBe("10");
+    expect(localStorage.getItem("hari.a")).toBeNull();
   });
 });

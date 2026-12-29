@@ -199,6 +199,9 @@ export type InterjectionMeta = {
   severity?: InterjectionSeverity;
 };
 
+/** What a shell command hands to GitHub: a new pull request, a push, or both. */
+export type CommandShips = "pr" | "push" | "both";
+
 export type ToolPreviewKind = "read" | "write" | "shell" | "search";
 
 export type ToolPreviewLineKind = "add" | "del" | "context";
@@ -416,6 +419,8 @@ export type Block = {
     paths?: string[];
     /** Left running by the agent when it yielded; the turn waits on it. */
     background?: boolean;
+    /** Fork (L-589): the whole command opens a pull request or pushes. */
+    ships?: CommandShips;
     /** Fork (L-559): when it began (epoch ms), and how long it took. */
     startedAt?: number;
     durationMs?: number;

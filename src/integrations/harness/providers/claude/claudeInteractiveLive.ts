@@ -1,6 +1,6 @@
 import type { ToolPreview } from "../../../../features/sessions/model/session";
 import type { HarnessEvent } from "../../core/types";
-import { previewFromPatch } from "../../core/preview";
+import { previewFromPatch, shipsFromInput } from "../../core/preview";
 import {
   asRecord,
   previewFromTool,
@@ -160,6 +160,7 @@ export function liveToolEvents(
       title: toolTitle(name, input),
       kind: toolKindFromName(name),
       preview: previewFromTool(name, input),
+      ...shipsFromInput(input),
       startedAt: Date.now(),
     },
   ];

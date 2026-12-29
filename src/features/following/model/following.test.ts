@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Block } from "../../sessions/model/session";
 import { eventConcerns } from "../hooks/useFollowing";
+import { shipsFromInput } from "../../../integrations/harness/core/preview";
 import { detectFollows, parseFollowInput } from "./detectFollow";
 import {
   applyStatus,
@@ -80,6 +81,24 @@ describe("what a chat's commands start", () => {
       ran("git push origin HEAD v1.0.0", pushed),
     ];
     expect(detectFollows(blocks)).toEqual([PR, BUILD]);
+  });
+
+  it("finds what a later line of a longer command opened or pushed", () => {
+    const longer = (command: string, detail: string): Block => {
+      const block = ran("cd /c/app", detail);
+      return { ...block, tool: { ...block.tool, ...shipsFromInput({ command }) } };
+    };
+    const body = "Fixes https://github.com/Me/App/pull/3\nhttps://github.com/Me/App/pull/7\n";
+    expect(
+      detectFollows([
+        longer("cd /c/app\ngh pr create --draft --body \"$(cat <<'EOF'\nNotes\nEOF\n)\"", body),
+        longer("cd /c/app\ngit tag v1.0.0 && git push origin v1.0.0", pushed),
+        longer("cd /c/app\ngh pr view 9 --json url", "https://github.com/Me/App/pull/9"),
+      ]),
+    ).toEqual([PR, BUILD]);
+    expect(shipsFromInput({ command: "echo 'run gh pr create later'" })).toEqual({});
+    expect(shipsFromInput({ command: "URL=$(gh pr create -f)" })).toEqual({ ships: "pr" });
+    expect(shipsFromInput({ path: "a.ts" })).toEqual({});
   });
 
   it("ignores failed commands, plain pushes and text that only mentions them", () => {

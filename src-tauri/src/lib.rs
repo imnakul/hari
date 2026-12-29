@@ -20,6 +20,7 @@ mod checkpoint;
 mod claude_folder_trust;
 mod claude_interactive;
 mod clickup;
+mod cloud_backup;
 mod cloud_sync;
 mod codex_sakha_store;
 mod command_code;
@@ -420,6 +421,9 @@ pub fn run() {
     windows::initialize().expect("Failed to initialize Windows process safety");
     // Fork (Hari, L-592): before any window exists, so the WebView profile
     // (localStorage) is imported with the rest.
+    // Fork (Hari, L-598): a waiting restore goes first, while no database is
+    // open and before the import looks at what is there.
+    cloud_backup::apply_restore(&context.config().identifier);
     legacy_import::run(&context.config().identifier);
     let builder = tauri::Builder::default();
     // Closing to the tray leaves the process running without a taskbar entry,
@@ -486,6 +490,8 @@ pub fn run() {
             mobile_access::init(app.handle())?;
             // Fork (Hari, L-578): the user's own online copy, when it is on.
             cloud_sync::init(app.handle());
+            // Fork (Hari, L-598): the daily backup to GitHub, when it is on.
+            cloud_backup::init(app.handle());
             // Fork (L-468): after the phone link, so its signal reaches Hari.
             idle_hibernate::init(app.handle());
             // Fork (Hari, L-303): started by "Share with Hari" with the app
@@ -586,6 +592,7 @@ pub fn run() {
             browser_link::browser_link_install_extension,
             browser_link::browser_link_open_extensions_page,
             follow::follow_status,
+            follow::follow_build_jobs,
             follow::follow_candidates,
             webhooks::webhooks_status,
             webhooks::webhooks_configure,
@@ -956,6 +963,14 @@ pub fn run() {
             session_store::workspace_get_snapshot,
             settings_backup::settings_backup_load,
             settings_backup::settings_backup_save,
+            cloud_backup::cloud_backup_status,
+            cloud_backup::cloud_backup_configure,
+            cloud_backup::cloud_backup_set_password,
+            cloud_backup::cloud_backup_now,
+            cloud_backup::cloud_backup_list,
+            cloud_backup::cloud_backup_restore,
+            cloud_backup::cloud_backup_settings_restored,
+            cloud_backup::cloud_backup_settings_done,
             session_import::scan_external_sessions,
             session_import::read_external_transcript,
             provider_sessions::provider_sessions_list,
