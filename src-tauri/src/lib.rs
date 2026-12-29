@@ -110,6 +110,7 @@ mod session_import;
 mod session_metadata;
 mod session_panel;
 mod session_store;
+mod settings_backup;
 #[cfg(target_os = "windows")]
 mod share_bar;
 mod skills;
@@ -949,6 +950,8 @@ pub fn run() {
             session_store::session_take_in_flight,
             session_store::workspace_set_snapshot,
             session_store::workspace_get_snapshot,
+            settings_backup::settings_backup_load,
+            settings_backup::settings_backup_save,
             session_import::scan_external_sessions,
             session_import::read_external_transcript,
             provider_sessions::provider_sessions_list,

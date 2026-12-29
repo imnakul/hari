@@ -402,7 +402,7 @@ backup-config:
     $paths = @(
       "CLAUDE.md", "settings.json", "settings.local.json", "memory", "session-backups" | ForEach-Object { Join-Path $account.FullName $_ }
     ) + (Get-ChildItem (Join-Path $account.FullName "skills") -Directory | Where-Object Name -ne ".trash" | ForEach-Object FullName) + (
-      "monos", "share-settings.json", "phone-apps.json", "phone-minimal.json", "share-bar.json", "wallpaper", "backgrounds", "project-logos", "note-assets" | ForEach-Object { Join-Path $base $_ }
+      "monos", "settings-backup.json", "share-settings.json", "phone-apps.json", "phone-minimal.json", "share-bar.json", "wallpaper", "backgrounds", "project-logos", "note-assets" | ForEach-Object { Join-Path $base $_ }
     )
     foreach ($path in $paths) { if (Test-Path $path) { chezmoi add $path } }
     $repo = chezmoi source-path

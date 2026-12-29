@@ -2,6 +2,16 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-29 15:20 IST — Settings survive a wiped browser storage (L-591)
+- Type: fix, feature
+- Why: after the 0.16.2-local15 install the project list and settings were gone. They lived only in the window's browser storage, which was recreated empty; chats, kept in the database, were safe.
+- What: settings are also saved to `settings-backup.json` in the app data folder every minute when changed, with a day-old copy beside it. If the storage is empty at start, missing settings come back before the app opens; anything already set stays. `just backup-config` and the daily config backup include the file.
+- Trade-off: MCP servers and anything that looks like a key are left out and must be added again by hand.
+- Files: [settings_backup.rs](src-tauri/src/settings_backup.rs), [settingsBackup.ts](src/app/model/settingsBackup.ts), [boot.ts](src/boot.ts), [index.html](index.html), [justfile](justfile)
+- Spec: [settings-backup-plan.md](../specs/settings-backup-plan.md)
+- Verified: tsc, all desktop tests (`iconCatalog.test.ts` timed out under load, passes alone), Rust tests | manual: the list in the spec
+- Commit: not committed yet
+
 ## 2026-12-29 12:15 IST — Tasks and checks above the composer, followed pull requests and builds, webhooks (L-588, L-589, L-590)
 - Type: feature
 - Why: the tasks in Session overview took too many steps to be used, steps to test got lost in replies, and an agent watching a pull request or build costs tokens.
