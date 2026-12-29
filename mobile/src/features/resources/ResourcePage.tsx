@@ -6,7 +6,7 @@ import { Markdown } from "@/features/sessions/Markdown";
 import { Icon } from "@/ui/Icon";
 import { themedStyles, useColors } from "@/ui/theme";
 import { missingNote } from "./missingNote";
-import { clock, contentName, type Resource } from "./shared/resourceModel";
+import { clock, contentName, missingPart, type Resource } from "./shared/resourceModel";
 
 /** Folded text shows its start, so a long article opens at once. */
 const PREVIEW = 1_600;
@@ -57,6 +57,7 @@ export function ResourcePage({ resource }: { resource: Resource }) {
     .filter(Boolean)
     .join("  ·  ");
   const name = contentName(content);
+  const missing = missingPart(content);
   return (
     <View style={styles.page}>
       <Label>{name === "post" ? "Post" : name === "video" ? "Video" : "Article"}</Label>
@@ -73,10 +74,12 @@ export function ResourcePage({ resource }: { resource: Resource }) {
           <Text style={styles.moreText}>{open ? "Show less" : `Read the whole ${name === "video" ? "transcript" : name}`}</Text>
         </Pressable>
       )}
-      {content?.partial ? (
+      {missing ? (
         <Text style={styles.statusText}>
           {name === "post"
-            ? "X gives out only part of this post. Save it from Chrome on your computer for all of it."
+            ? missing === "text"
+              ? "X gives out only the start of this post. Save it from Chrome on your computer for all of it."
+              : "Any pictures in this post aren’t saved. Save it from Chrome on your computer to get them."
             : `This ${name === "video" ? "transcript" : "page"} is very long, so only its start is saved.`}
         </Text>
       ) : null}

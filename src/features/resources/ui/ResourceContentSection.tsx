@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { CheckCircle, CircleDashed, Download, Loader } from "../../../shared/ui/icons";
 import { AgentMarkdown } from "../../sessions/ui/AgentMarkdown";
 import { dontFetch, fetchAgain, fetchQueue, stopFetching } from "../model/resourceFetch";
-import { canFetch, contentName, isVideoLink, type Resource, type ResourceContent } from "../model/resourceModel";
+import { canFetch, contentName, isVideoLink, missingPart, type Resource, type ResourceContent } from "../model/resourceModel";
 import { useResources } from "../model/resourceStore";
 import { SECTION_BUTTON } from "./ResourceAnalysisSection";
 import { useOnline } from "./ResourceFetchButton";
@@ -29,6 +29,7 @@ function startOf(text: string): string {
 function SavedText({ content, dir }: { content: ResourceContent; dir: string | null }): ReactNode {
   const [open, setOpen] = useState(false);
   const text = content.text ?? "";
+  const missing = missingPart(content);
   const start = useMemo(() => startOf(text), [text]);
   const long = start !== text;
   const folder = dir?.replace(/\\/g, "/");
@@ -57,10 +58,12 @@ function SavedText({ content, dir }: { content: ResourceContent; dir: string | n
           {open ? "Show less" : content.kind === "video" ? "Show the whole transcript" : `Show the whole ${contentName(content)}`}
         </button>
       ) : null}
-      {content.partial ? (
+      {missing ? (
         <p className="text-[12px] text-content/50">
           {content.kind === "post"
-            ? "X gives out only part of this post. Open it in Chrome and save it with Save to Hari for the whole post and its pictures."
+            ? missing === "text"
+              ? "X gives out only the start of this post. Open it in Chrome and save it with Save to Hari for the whole post and its pictures."
+              : "Any pictures in this post aren’t saved. Open it in Chrome and save it with Save to Hari to get them."
             : `This ${content.kind === "video" ? "transcript" : "page"} is very long, so only its start is saved.`}
         </p>
       ) : null}
@@ -101,7 +104,7 @@ export function ResourceContentSection({ resource }: { resource: Resource }): Re
           ? "Waiting to be fetched"
           : "Waiting for the internet"
         : kept
-          ? ["Full text", about].filter(Boolean).join(" · ")
+          ? [missingPart(content) === "text" ? "Part of the text" : "Full text", about].filter(Boolean).join(" · ")
           : state === "failed"
             ? "The full text couldn’t be fetched"
             : "Full text not fetched yet";

@@ -11,6 +11,7 @@ import {
   Bulb,
   MessageSquare,
   PackageBox,
+  Play,
   Plug,
   Quote,
   Sparkles,
@@ -23,6 +24,7 @@ import {
   contentExcerpt,
   hostOf,
   mediaKind,
+  showsVideo,
   TYPE_META,
   type Resource,
   type ResourceType,
@@ -141,9 +143,15 @@ function Cover({
           className={`${sizing} transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.02]`}
         />
       )}
-      {cover.kind === "video" ? (
-        <span className="absolute bottom-2 left-2 grid size-6 place-items-center rounded-md bg-black/45 text-white backdrop-blur">
-          <Video aria-hidden className="size-3.5" strokeWidth={1.8} />
+      {cover.kind === "video" || showsVideo(resource) ? (
+        // A video file plays under the pointer, so its mark steps aside.
+        <span
+          aria-hidden
+          className={`pointer-events-none absolute left-1/2 top-1/2 grid size-10 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition-opacity duration-150 ${
+            cover.kind === "video" ? "group-hover:opacity-0" : ""
+          }`}
+        >
+          <Play className="size-5" strokeWidth={1.8} />
         </span>
       ) : null}
     </div>
@@ -327,7 +335,7 @@ export function ResourceCard({
           selected ? "bg-accent/10" : ""
         }`}
       >
-        <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md border border-content/10 bg-content/5 text-content/55">
+        <span className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-md border border-content/10 bg-content/5 text-content/55">
           {cover?.kind === "image" ? (
             <img
               src={cover.src}
@@ -341,6 +349,14 @@ export function ResourceCard({
           ) : (
             <Icon aria-hidden className="size-4" strokeWidth={1.7} />
           )}
+          {cover?.kind === "image" && showsVideo(resource) ? (
+            <span
+              aria-hidden
+              className="absolute inset-0 m-auto grid size-5 place-items-center rounded-full bg-black/45 text-white"
+            >
+              <Play className="size-3" strokeWidth={1.8} />
+            </span>
+          ) : null}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium text-content">

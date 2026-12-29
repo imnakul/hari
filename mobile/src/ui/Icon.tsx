@@ -44,6 +44,7 @@ import FilterHorizontalIcon from "@hugeicons/core-free-icons/FilterHorizontalIco
 import FileScriptIcon from "@hugeicons/core-free-icons/FileScriptIcon";
 import FlashIcon from "@hugeicons/core-free-icons/FlashIcon";
 import HistoryIcon from "@hugeicons/core-free-icons/HistoryIcon";
+import GridViewIcon from "@hugeicons/core-free-icons/GridViewIcon";
 import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
 import GitBranchIcon from "@hugeicons/core-free-icons/GitBranchIcon";
 import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
@@ -126,6 +127,8 @@ const icons = {
   sparkle: SparklesIcon,
   terminal: ComputerTerminal01Icon,
   list: LeftToRightListBulletIcon,
+  // Fork (Hari, L-595): Resources as a grid.
+  grid: GridViewIcon,
   explorer: FileScriptIcon,
   source: SourceCodeIcon,
   preview: ViewIcon,

@@ -10,6 +10,8 @@ import {
   isVideoLink,
   wantsVideo,
   contentExcerpt,
+  missingPart,
+  showsVideo,
   needsFetch,
   sharedLink,
   cleanTags,
@@ -379,6 +381,27 @@ describe("a link's kept page (L-580)", () => {
     expect(resourceAttachmentText(item)).toContain("Full page (Asha):\n# Plans");
     expect(contentExcerpt(item.content)).toBe("Plans\nOne page is enough.");
     expect(parseResourceItem({ ...toItem(item), content: { status: "done", at: 1 } })?.content).toBeUndefined();
+  });
+
+  it("knows a cut post, kept before that was noticed too, from one without its pictures", () => {
+    const post = { status: "done", at: 1, kind: "post" } as const;
+    const kept = (content: object) =>
+      parseResourceItem(JSON.parse(JSON.stringify({ ...toItem(resource({ url })), content })))?.content;
+    const link = "[https://t.co/vQ](https://t.co/vQ)";
+    expect(missingPart(kept({ ...post, text: `6 prompts. For… ${link}` }))).toBe("text");
+    expect(missingPart(kept({ ...post, text: "From a…", partial: true }))).toBe("text");
+    expect(missingPart(kept({ ...post, text: `Full article ${link}` }))).toBeNull();
+    expect(missingPart(kept({ ...post, text: "Look", partial: true }))).toBe("pictures");
+    const video = { status: "done", at: 1, file: "a.mp4" };
+    expect(missingPart(kept({ ...post, text: "Look", partial: true, video }))).toBeNull();
+    expect(missingPart(kept({ ...done, partial: true }))).toBe("text");
+  });
+
+  it("marks a video, also behind its preview picture", () => {
+    const media = [{ file: "preview.jpg", bytes: 1, localOnly: false }];
+    expect(showsVideo(resource({ url, media }))).toBe(false);
+    expect(showsVideo(resource({ url, media: [...media, { file: "a.mp4", bytes: 1, localOnly: false }] }))).toBe(true);
+    expect(showsVideo(resource({ url: "https://www.youtube.com/watch?v=abc", media }))).toBe(true);
   });
 
   it("sends a long article to a chat only in part, with few of its pictures", () => {

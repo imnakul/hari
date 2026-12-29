@@ -138,6 +138,9 @@ describe("X's own data", () => {
     const pictures = await readXPost(data('<p>Look <a href="https://t.co/b">pic.twitter.com/b</a></p>'), LINK);
     expect(pictures).toMatchObject({ text: "Look", partial: true });
     expect((await readXPost(data("<p>A very long post that goes on…</p>"), LINK))?.partial).toBe(true);
+    // X ends a cut post with a link to the post itself.
+    const cut = data('<p>A very long post that goes… <a href="https://t.co/c">https://t.co/c</a></p>');
+    expect((await readXPost(cut, LINK))?.partial).toBe(true);
     expect(await readXPost("<html>", LINK)).toBeNull();
     expect(await readXPost("{}", LINK)).toBeNull();
   });

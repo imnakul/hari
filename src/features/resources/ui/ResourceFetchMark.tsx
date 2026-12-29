@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { CheckCircle } from "../../../shared/ui/icons";
 import { fetchQueue } from "../model/resourceFetch";
-import { canFetch, isVideoLink, type Resource } from "../model/resourceModel";
+import { canFetch, isVideoLink, missingPart, type Resource } from "../model/resourceModel";
 import { videoQueue } from "../model/resourceVideo";
 import { ItemMark, type ItemMarkState } from "./ItemMark";
 
@@ -28,6 +28,12 @@ const LABELS = {
 
 /** A small mark on a card: spinner, waiting, a tick for fetched, or failed. */
 export function ResourceFetchMark({ resource }: { resource: Resource }): ReactNode {
-  const labels = resource.content?.video?.status === "done" ? { ...LABELS, done: "Video saved" } : LABELS;
+  const done =
+    resource.content?.video?.status === "done"
+      ? "Video saved"
+      : missingPart(resource.content) === "text"
+        ? "Only part of the text saved"
+        : LABELS.done;
+  const labels = { ...LABELS, done };
   return <ItemMark state={useFetchMark(resource)} labels={labels} doneIcon={CheckCircle} />;
 }

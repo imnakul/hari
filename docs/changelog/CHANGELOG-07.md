@@ -2,6 +2,23 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-29 21:16 IST — Phone Resources as a grid, video marks, honest post labels, a still chat (L-595, L-529, L-518)
+- Type: feature + fix
+- Why: the phone's type choice took a row of its own and there was no grid; a saved video looked like a picture; cut X posts said "Full text"; with Centre chat on, the chat jumped and glided back when the Session overview opened.
+- Root cause (chat): the shift was set one frame after the pane's new width and eased over 160 ms. Root cause (label): X ends a cut post with "…" and a link, and only a bare "…" was looked for.
+- What: the phone's types sit in the top row, beside a list/grid button (kept over restarts), filter and search. Desktop cards of a video have a play mark in the middle, also over a preview picture. A cut post says "Part of the text", posts already saved too; a whole post without its pictures says just that. The chat's shift is set before the frame is drawn, with no easing. The newest sync functions are on Convex.
+- Files: [index.tsx](mobile/src/app/resources/index.tsx), [ResourceTile.tsx](mobile/src/features/resources/ResourceTile.tsx), [resourceLayout.ts](mobile/src/features/resources/resourceLayout.ts), [Dropdown.tsx](mobile/src/ui/Dropdown.tsx), [resourceModel.ts](src/features/resources/model/resourceModel.ts) (and its phone copy), [pageContent.ts](src/features/resources/model/pageContent.ts), [ResourceCard.tsx](src/features/resources/ui/ResourceCard.tsx), [ResourceContentSection.tsx](src/features/resources/ui/ResourceContentSection.tsx), [useCentreShift.ts](src/features/sessions/ui/useCentreShift.ts), [index.css](src/styles/index.css)
+- Verified: tsc ✅ (desktop, phone) eslint ✅ (phone files) vitest 9531 ✅ + 1 time-out under load (`iconCatalog`, passes alone), phone 607 ✅ | manual: the chat while the overview opens; play marks; the phone's top row and grid
+- Commit: this commit
+
+## 2026-12-29 20:53 IST — The Chrome extension has Hari’s logo
+- Type: fix
+- Why: it still showed the old MonoCode logo.
+- What: both extension icons (toolbar, popup and the extensions page) are now the Hari feather and flute; the extension is 1.1.1. Hari writes the new files with its next release; then press Reload on the extension in Chrome.
+- Files: [icons](browser-extension/icons), [manifest.json](browser-extension/manifest.json)
+- Verified: looked at the icons; sizes are 32 and 128 | manual: the toolbar icon after Reload
+- Commit: this commit
+
 ## 2026-12-29 18:56 IST — Live task list for Interactive Claude: parked
 - Type: docs
 - Why: the idea is researched, but the user will decide later whether to build it.

@@ -1,4 +1,4 @@
-import type { ResourceContent } from "./resourceModel";
+import { endsCut, type ResourceContent } from "./resourceModel";
 
 /**
  * Reads what a web page or an X post says (fork, L-580). Defuddle finds the
@@ -200,7 +200,8 @@ export async function readPage(html: string, url: string, openedAt = url): Promi
   return contentOf(
     postId ? "post" : "article",
     {
-      text,
+      // "Show more" was still closed: mark where the text stops.
+      text: postId && partial && !endsCut(text) ? `${text}…` : text,
       title: clean(found.title, 300),
       description: clean(found.description, 1000),
       site: postId ? "X" : clean(found.site, 120),
@@ -243,7 +244,7 @@ export async function readXPost(json: string, url: string): Promise<PageContent 
       link.remove();
     } else if (/^[@#$]/.test(label)) link.replaceWith(label);
   }
-  if (/…\s*$/.test(body.textContent ?? "")) partial = true;
+  if (endsCut(body.textContent ?? "")) partial = true;
   const { createMarkdownContent } = await reader();
   const text = createMarkdownContent(body.outerHTML, url).trim();
   if (!text && !partial) return null;

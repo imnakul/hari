@@ -7,7 +7,7 @@ import { Icon, type IconName } from "@/ui/Icon";
 import { radii, themedStyles, useColors } from "@/ui/theme";
 
 import { useResourcePreview } from "./resourceFiles";
-import { contentExcerpt, hostOf, mediaKind, TYPE_META, type Resource, type ResourceType } from "./shared/resourceModel";
+import { contentExcerpt, hostOf, showsVideo, TYPE_META, type Resource, type ResourceType } from "./shared/resourceModel";
 
 export const TYPE_ICON: Record<ResourceType, IconName> = {
   website: "website",
@@ -30,7 +30,7 @@ export const TYPE_ICON: Record<ResourceType, IconName> = {
 const THUMB = 64;
 
 /** The first words worth reading, on one line. */
-function excerptOf({ text, content, description, repo, notes, title }: Resource): string {
+export function excerptOf({ text, content, description, repo, notes, title }: Resource): string {
   const page = contentExcerpt(content);
   const post = content?.kind === "post" && page ? page : undefined;
   const words = (text ?? post ?? description ?? repo?.description ?? (notes.trim() ? notes : page)).replace(/\s+/g, " ").trim().slice(0, 200);
@@ -42,7 +42,6 @@ function Thumb({ resource }: { resource: Resource }) {
   const styles = useStyles();
   const colors = useColors();
   const { uri } = useResourcePreview(resource);
-  const video = resource.type === "video" || resource.media.some(({ file }) => mediaKind(file) === "video");
   return (
     <View style={styles.thumb}>
       {uri ? (
@@ -59,7 +58,7 @@ function Thumb({ resource }: { resource: Resource }) {
       ) : (
         <Icon name={TYPE_ICON[resource.type]} size={24} color={colors.muted} />
       )}
-      {uri && video ? (
+      {uri && showsVideo(resource) ? (
         <View style={styles.play}>
           <Icon name="play" size={12} color="#ffffff" />
         </View>

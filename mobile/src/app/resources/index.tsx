@@ -1,7 +1,7 @@
 import { router, Stack } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useDeferredValue, useMemo, useState } from "react";
-import { FlatList, Platform, RefreshControl, Text, View } from "react-native";
+import { FlatList, Platform, RefreshControl, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { HeaderButton, HeaderButtons } from "@/features/files/codeScreen";
@@ -14,6 +14,8 @@ import {
   shareResource,
 } from "@/features/resources/resourceActions";
 import { ResourceRow } from "@/features/resources/ResourceRow";
+import { gridColumns, setResourceLayout, useResourceLayout } from "@/features/resources/resourceLayout";
+import { ResourceTile } from "@/features/resources/ResourceTile";
 import { loadResources, useResources } from "@/features/resources/resourceStore";
 import {
   inGroup,
@@ -39,6 +41,8 @@ import { radii, themedStyles, useColors } from "@/ui/theme";
 
 /** The most used tags offered as filters. */
 const TAGS_SHOWN = 20;
+/** Narrower than this, the header has room for "All" only, not "All types". */
+const WIDE_HEADER = 480;
 
 type Filter = { type: ResourceType | null; tag: string | null };
 const NO_FILTER: Filter = { type: null, tag: null };
@@ -89,7 +93,10 @@ export default function ResourcesScreen() {
   usePlaceSwipes();
   const { bottom } = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
+  const { width } = useWindowDimensions();
   const android = Platform.OS === "android";
+  const grid = useResourceLayout() === "grid";
+  const columns = grid ? gridColumns(width) : 1;
   const { items, error } = useResources();
   const sync = useResourceSync();
   const [query, setQuery] = useState("");
@@ -165,9 +172,8 @@ export default function ResourcesScreen() {
   };
 
   const stale = items.length ? staleLine(sync) : null;
-  const header = (
+  const header = filtered || stale ? (
     <View style={styles.top}>
-      <Dropdown title="Type" value={group} options={groups} style={styles.group} onChange={setGroup} />
       {filtered ? (
         <View style={styles.filters}>
           {filter.type ? (
@@ -185,7 +191,9 @@ export default function ResourcesScreen() {
         </View>
       ) : null}
     </View>
-  );
+  ) : null;
+  const open = ({ id }: Resource) => router.push({ pathname: "/resources/[resourceId]", params: { resourceId: id } });
+  const openMenu = (resource: Resource) => setMenu({ open: true, resource });
 
   return (
     <>
@@ -198,6 +206,20 @@ export default function ResourcesScreen() {
           },
           headerRight: () => (
             <HeaderButtons>
+              <Dropdown
+                title="Type"
+                value={group}
+                options={groups}
+                short={width < WIDE_HEADER ? "All" : undefined}
+                compact
+                style={styles.group}
+                onChange={setGroup}
+              />
+              <HeaderButton
+                icon={grid ? "list" : "grid"}
+                label={grid ? "Show as a list" : "Show as a grid"}
+                onPress={() => setResourceLayout(grid ? "list" : "grid")}
+              />
               <HeaderButton icon="filter" label="Filter by type or tag" on={filtered} onPress={() => setFiltering(true)} />
               <SidebarButton />
             </HeaderButtons>
@@ -205,16 +227,21 @@ export default function ResourcesScreen() {
         }}
       />
       <FlatList
+        // A list can't change its columns once drawn.
+        key={columns}
+        numColumns={columns}
         data={shown}
         keyExtractor={({ id }) => id}
-        renderItem={({ item }) => (
-          <ResourceRow
-            resource={item}
-            onOpen={({ id }) => router.push({ pathname: "/resources/[resourceId]", params: { resourceId: id } })}
-            onMenu={(resource) => setMenu({ open: true, resource })}
-          />
-        )}
-        ListHeaderComponent={items.length ? header : null}
+        renderItem={({ item }) =>
+          grid ? (
+            <View style={{ width: `${100 / columns}%` }}>
+              <ResourceTile resource={item} onOpen={open} onMenu={openMenu} />
+            </View>
+          ) : (
+            <ResourceRow resource={item} onOpen={open} onMenu={openMenu} />
+          )
+        }
+        ListHeaderComponent={header}
         ListEmptyComponent={
           error ? (
             <EmptyBox title="Couldn’t open your library" text={error}>
@@ -260,7 +287,7 @@ export default function ResourcesScreen() {
 const useStyles = themedStyles((colors) => ({
   list: { paddingHorizontal: 12 },
   top: { gap: 10, paddingBottom: 8 },
-  group: { alignSelf: "flex-start", marginHorizontal: 8 },
+  group: { maxWidth: 100 },
   filters: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 8 },
   stale: {
     flexDirection: "row",

@@ -800,7 +800,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   const centreChatOn = useLookExperiment("centreChat");
   const chatColumn = useRef<HTMLDivElement>(null);
   const centreChat = centreChatOn && !inSplit;
-  const chatCentreShift = useCentreShift(chatColumn, centreChat);
+  useCentreShift(chatColumn, centreChat);
   const turnMood = useTurnMood(!!session.busy, session.blocks, workingEdgeOn || finishMomentsOn);
   const projectAccent =
     workingEdgeOn
@@ -1422,11 +1422,6 @@ const LocalSessionPane = memo(function LocalSessionPane({
       >
         <div
           ref={chatColumn}
-          style={
-            centreChat
-              ? ({ "--chat-centre-shift": `${chatCentreShift}px` } as CSSProperties)
-              : undefined
-          }
           className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         >
           {visible && historyNotice ? (

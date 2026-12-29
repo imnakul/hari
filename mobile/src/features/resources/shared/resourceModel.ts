@@ -466,6 +466,12 @@ function parseVideo(raw: unknown): ResourceVideo | null {
   };
 }
 
+/** Where X's own data stops in a long post: "…", then a link to the post itself. */
+const CUT_POST = /…\s*\[?https?:\/\/t\.co\/\S+\s*$/;
+
+/** Whether a post's text stops before its end. */
+export const endsCut = (text: string): boolean => /…\s*$/.test(text) || CUT_POST.test(text);
+
 /** Fetched content as stored, cleaned; null when it says nothing. */
 export function parseContent(raw: unknown): ResourceContent | null {
   if (!isRecord(raw)) return null;
@@ -488,7 +494,8 @@ export function parseContent(raw: unknown): ResourceContent | null {
     ...(author ? { author } : {}),
     ...(published ? { published } : {}),
     ...(files ? { files } : {}),
-    ...(raw.partial === true ? { partial: true } : {}),
+    // Posts kept before the cut was noticed don't say so themselves.
+    ...(raw.partial === true || (kind === "post" && text && CUT_POST.test(text)) ? { partial: true } : {}),
     ...(error ? { error } : {}),
     ...(raw.retry === true ? { retry: true } : {}),
     ...(video ? { video } : {}),
@@ -779,6 +786,11 @@ export function hasVideoFile(resource: Resource): boolean {
   return resource.media.some(({ file }) => mediaKind(file) === "video");
 }
 
+/** Whether the item is a video, or has one: its picture gets a play mark. */
+export function showsVideo(resource: Resource): boolean {
+  return resource.type === "video" || hasVideoFile(resource) || isVideoLink(resource);
+}
+
 /**
  * A video that isn't kept yet, or couldn't be the last time: a video link, or
  * a post with a video in it. One the owner removed isn't wanted back.
@@ -809,6 +821,13 @@ const WHAT = { post: "post", article: "article", video: "video" } as const;
 /** "post", "article" or "video", for a sentence. */
 export function contentName(content: ResourceContent | undefined): string {
   return WHAT[content?.kind ?? "article"];
+}
+
+/** What a partly kept page lacks: the rest of its text, or only a post's pictures. */
+export function missingPart(content: ResourceContent | undefined): "text" | "pictures" | null {
+  if (!content?.partial) return null;
+  if (content.kind !== "post" || endsCut(content.text ?? "")) return "text";
+  return content.video?.status === "done" ? null : "pictures";
 }
 
 /** "1:05" or "1:02:05" */

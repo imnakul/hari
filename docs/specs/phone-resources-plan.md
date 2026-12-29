@@ -49,7 +49,7 @@ on where the other stopped. Whole files are in the cache, which Android may clea
 - [x] Parts, small copies and the phone link's commands on the computer
 - [x] Phone records, sync and files
 - [x] More menu, list and item pages
-- [ ] Deploy `cloud/sync` (the same deploy L-578 needs; nothing more changed on the server)
+- [x] Deploy `cloud/sync` (the same deploy L-578 needs; nothing more changed on the server)
 - [ ] New phone build, then the checklist below
 
 **To check by hand**

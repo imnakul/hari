@@ -17,6 +17,7 @@ export function Dropdown<T extends string>({
   value,
   options,
   short,
+  compact,
   style,
   onChange,
 }: {
@@ -25,6 +26,8 @@ export function Dropdown<T extends string>({
   options: readonly DropdownOption<T>[];
   /** Shown for the first option, where its full name doesn’t fit. */
   short?: string;
+  /** Beside icon buttons in a header: no fill of its own, and no count. */
+  compact?: boolean;
   style?: StyleProp<ViewStyle>;
   onChange: (value: T) => void;
 }) {
@@ -36,7 +39,7 @@ export function Dropdown<T extends string>({
     <ChoiceMenu
       label={picked?.count === undefined ? `${title}: ${name}` : `${title}: ${name}, ${picked.count}`}
       title={title}
-      style={[styles.button, style]}
+      style={[styles.button, compact && styles.compact, style]}
       actions={options.map((option) => ({
         label: option.count === undefined ? option.label : `${option.label} (${option.count})`,
         selected: option.value === value,
@@ -46,7 +49,7 @@ export function Dropdown<T extends string>({
       <Text style={styles.label} numberOfLines={1}>
         {short && value === options[0]?.value ? short : name}
       </Text>
-      {picked?.count === undefined ? null : <Text style={styles.count}>{picked.count}</Text>}
+      {compact || picked?.count === undefined ? null : <Text style={styles.count}>{picked.count}</Text>}
       <Icon name="chevronDown" size={14} color={colors.muted} />
     </ChoiceMenu>
   );
@@ -65,6 +68,7 @@ const useStyles = themedStyles((colors) => ({
     backgroundColor: colors.surface,
     flexShrink: 1,
   },
+  compact: { minWidth: 0, minHeight: 36, paddingHorizontal: 8, backgroundColor: "transparent" },
   label: { color: colors.content, fontSize: 14, fontWeight: "500", flexShrink: 1 },
   count: { color: colors.muted, fontSize: 14, fontVariant: ["tabular-nums"] },
 }));

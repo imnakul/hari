@@ -5023,10 +5023,11 @@ html.theme-light .btw-burst {
 
 /* Fork (L-518): Centre chat in the window. SessionPane sets the shift on the
    chat column; `translate` (not `transform`) so it never fights an element's
-   own transform animation. */
+   own transform animation. No transition: the shift cancels the pane's new
+   width in the same frame, and easing it showed the chat jump and glide back
+   whenever a side panel opened or closed. */
 .chat-centre {
   translate: var(--chat-centre-shift, 0px) 0;
-  transition: translate 160ms ease-out;
 }
 /* The prompt marks stand just right of the centred column (half of max-w-4xl,
    plus 2.5rem for the marks), never past their usual place at the pane's edge.
@@ -5035,13 +5036,6 @@ html.theme-light .btw-burst {
   translate: calc(
       1rem - max(1rem, 50cqw - 30.5rem - var(--chat-centre-shift, 1000rem))
     ) -50%;
-  transition: translate 160ms ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  .prompt-outline-rail,
-  .chat-centre {
-    transition: none;
-  }
 }
 
 /* Match the composer box it morphs out of. */
