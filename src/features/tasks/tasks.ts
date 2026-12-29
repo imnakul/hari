@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
+import { CHECK_TAGS, isCheckTask } from "../checks/model/checkTasks";
 import { normalizeNoteTags, noteTitle } from "../notes/notes";
 import { pathKey } from "../../shared/lib/paths";
 import { normalizeSubtasks, type Subtask } from "./subtasks";
@@ -213,8 +214,11 @@ export function filterTasks(
 ): Task[] {
   const query = filters.query?.trim().toLowerCase();
   const tags = normalizeNoteTags(filters.tags ?? []);
+  // Fork (L-588): "To check" items and own notes show only when asked for by tag.
+  const wantsChecks = tags.some((tag) => CHECK_TAGS.includes(tag));
   return tasks
     .filter((task) => {
+      if (!wantsChecks && isCheckTask(task)) return false;
       if (filters.statuses?.length && !filters.statuses.includes(task.status))
         return false;
       if (filters.day) {

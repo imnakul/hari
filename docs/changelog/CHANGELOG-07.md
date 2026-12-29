@@ -2,6 +2,16 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-29 12:15 IST — Tasks and checks above the composer, followed pull requests and builds, webhooks (L-588, L-589, L-590)
+- Type: feature
+- Why: the tasks in Session overview took too many steps to be used, steps to test got lost in replies, and an agent watching a pull request or build costs tokens.
+- What: a button beside Browser opens a panel with tasks, To check (filled from replies, plus your own lines in their own group) and Following, for this Session or the Project. Pull requests a chat opens and tags it pushes are followed with `gh`, every 2 or 5 minutes, with an alert at the end. Settings › Connections › Webhooks lets GitHub tell Hari at once through the user's own Cloudflare Tunnel.
+- Trade-off: works while Hari is open; a start or wake does one catch-up look. The phone shows the alerts, not the panel.
+- Files: [ChatPanel.tsx](src/features/checks/ui/ChatPanel.tsx), [checkItems.ts](src/features/checks/model/checkItems.ts), [useFollowing.ts](src/features/following/hooks/useFollowing.ts), [followItem.ts](src/features/following/model/followItem.ts), [WebhooksSettings.tsx](src/features/webhooks/ui/WebhooksSettings.tsx), [follow.rs](src-tauri/src/follow.rs), [webhooks.rs](src-tauri/src/webhooks.rs)
+- Spec: [composer-panel-following-webhooks.md](../specs/composer-panel-following-webhooks.md)
+- Verified: tsc (also in a clean copy), all desktop, phone and host tests, phone lint, Rust tests (`iconCatalog.test.ts` and `a_folder_of_repositories_shows_every_repositorys_changes_in_one_review` failed under load, pass alone) | manual: the list in the spec
+- Commit: not committed yet
+
 ## 2026-12-29 11:25 IST — Images show in replies, folder paths open (L-586, L-587)
 - Type: feature, fix
 - Why: a reply said "the files are in <folder>" and listed bare names. The folder was not clickable, and the names pointed into the project, so every hover said "Can't preview this image".

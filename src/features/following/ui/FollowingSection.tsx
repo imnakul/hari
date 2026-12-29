@@ -1,0 +1,220 @@
+import { useEffect, useId, useState, type ReactElement } from "react";
+import { sameProjectPath } from "../../projects/model/recents";
+import { ExternalLink, Plus, X } from "../../../shared/ui/icons";
+import { RevealHeight } from "../../../shared/ui/RevealHeight";
+import { openWebLink } from "../../browser/model/openWebLink";
+import type { ChecksScope } from "../../checks/model/checkItems";
+import { parseFollowInput } from "../model/detectFollow";
+import { checkFollowed, followCandidates, type FollowCandidate } from "../model/followCheck";
+import { followId, followName, type FollowedItem, type FollowTarget } from "../model/followItem";
+import { follow, unfollow, useFollowedItems } from "../model/followStore";
+import {
+  PANEL_ICON_BUTTON,
+  PANEL_INPUT,
+  PanelEmpty,
+  PanelProblem,
+  PanelSection,
+  PanelTextButton,
+} from "../../checks/ui/panelParts";
+import { FollowStateIcon, followStateLabel } from "./FollowStateIcon";
+
+type Chat = { id: string; cwd: string };
+
+function FollowRow({ item }: { item: FollowedItem }): ReactElement {
+  const name = followName(item.target);
+  const review =
+    item.review === "approved" ? "Approved" : item.review === "changes" ? "Changes requested" : "";
+  const ended = item.state === "merged" || item.state === "closed";
+  const line = [(!ended && item.detail) || followStateLabel(item.state), review]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <li className="flex items-center gap-2 rounded-md py-1 pl-2 pr-1 hover:bg-content/5">
+      <FollowStateIcon state={item.state} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[12.5px] leading-snug text-content/85" title={item.title}>
+          {item.title === name ? name : `${name} ${item.title}`}
+        </p>
+        <p
+          className={`truncate text-[11px] ${item.problem ? "text-amber-500" : "text-content/45"}`}
+          title={item.problem ?? line}
+        >
+          {item.problem ? `Couldn’t check: ${item.problem}` : line}
+        </p>
+      </div>
+      <button
+        type="button"
+        className={PANEL_ICON_BUTTON}
+        aria-label={`Open ${name} on GitHub`}
+        title="Open on GitHub"
+        onClick={() => openWebLink(item.url)}
+      >
+        <ExternalLink aria-hidden className="size-3.5" strokeWidth={1.75} />
+      </button>
+      <button
+        type="button"
+        className={PANEL_ICON_BUTTON}
+        aria-label={`Stop following ${name}`}
+        title="Stop following"
+        onClick={() => unfollow(item.id)}
+      >
+        <X aria-hidden className="size-3.5" strokeWidth={1.75} />
+      </button>
+    </li>
+  );
+}
+
+/** What can be followed: the project's open pull requests and running builds. */
+function FollowPicker({
+  chat,
+  followed,
+  onFollow,
+}: {
+  chat: Chat;
+  followed: ReadonlySet<string>;
+  onFollow: (target: FollowTarget, about?: { title: string; url: string }) => void;
+}): ReactElement {
+  const [found, setFound] = useState<{ repo: string; items: FollowCandidate[] } | null>(null);
+  const [problem, setProblem] = useState("");
+  const [text, setText] = useState("");
+  const [wrong, setWrong] = useState(false);
+  const wrongId = useId();
+
+  useEffect(() => {
+    let left = false;
+    followCandidates(chat.cwd)
+      .then((next) => {
+        if (!left) setFound(next);
+      })
+      .catch((reason: unknown) => {
+        if (!left) setProblem(String(reason));
+      });
+    return () => {
+      left = true;
+    };
+  }, [chat.cwd]);
+
+  const open = found?.items.filter((item) => !followed.has(followId(item.target))) ?? [];
+  const submit = (): void => {
+    const target = parseFollowInput(text, found?.repo ?? null);
+    setWrong(!target);
+    if (!target) return;
+    onFollow(target);
+    setText("");
+  };
+
+  return (
+    <div className="flex flex-col gap-1 px-2 pb-2 pt-1">
+      <input
+        type="text"
+        className={PANEL_INPUT}
+        aria-label="Pull request or build to follow"
+        aria-invalid={wrong || undefined}
+        aria-describedby={wrong ? wrongId : undefined}
+        placeholder="Paste a GitHub link, #number or tag, then Enter"
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          setWrong(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing || !text.trim()) return;
+          event.preventDefault();
+          submit();
+        }}
+      />
+      {wrong ? (
+        <PanelProblem id={wrongId}>
+          That isn’t a pull request, a build link or a tag of this project.
+        </PanelProblem>
+      ) : null}
+      {problem ? (
+        <PanelProblem>{problem}</PanelProblem>
+      ) : !found ? (
+        <div aria-busy="true" aria-label="Loading pull requests and builds" className="flex flex-col gap-1.5 py-1">
+          <span className="h-5 animate-pulse rounded bg-content/5" />
+          <span className="h-5 w-4/5 animate-pulse rounded bg-content/5" />
+        </div>
+      ) : open.length === 0 ? (
+        <PanelEmpty>No other open pull requests or running builds here.</PanelEmpty>
+      ) : (
+        <ul className="flex flex-col">
+          {open.map((item) => (
+            <li key={followId(item.target)}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12px] text-content/75 hover:bg-content/5 hover:text-content"
+                onClick={() => onFollow(item.target, item)}
+              >
+                <Plus aria-hidden className="size-3.5 shrink-0 text-content/45" strokeWidth={1.75} />
+                <span className="min-w-0 flex-1 truncate">
+                  {item.target.kind === "pr" ? `${followName(item.target)} ` : ""}
+                  {item.title}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Fork (L-589): the pull requests and builds Hari watches for the user. */
+export function FollowingSection({
+  chat,
+  scope,
+}: {
+  chat: Chat;
+  scope: ChecksScope;
+}): ReactElement {
+  const all = useFollowedItems();
+  const [picking, setPicking] = useState(false);
+  const items = all.filter((item) =>
+    scope === "session" ? item.sessionId === chat.id : sameProjectPath(item.cwd, chat.cwd),
+  );
+  const elsewhere = scope === "session" ? all.length - items.length : 0;
+
+  const start = (target: FollowTarget, about?: { title: string; url: string }): void => {
+    const item = follow(target, { cwd: chat.cwd, sessionId: chat.id, ...about });
+    void checkFollowed(item.id, item.target, true);
+  };
+
+  return (
+    <PanelSection
+      title="Following"
+      count={items.length}
+      actions={
+        <PanelTextButton
+          icon={Plus}
+          expanded={picking}
+          title="Follow a pull request or build"
+          onClick={() => setPicking((now) => !now)}
+        >
+          Follow
+        </PanelTextButton>
+      }
+    >
+      <RevealHeight open={picking}>
+        <FollowPicker
+          chat={chat}
+          followed={new Set(all.map((item) => item.id))}
+          onFollow={start}
+        />
+      </RevealHeight>
+      {items.length > 0 ? (
+        <ul className="flex flex-col">
+          {items.map((item) => (
+            <FollowRow key={item.id} item={item} />
+          ))}
+        </ul>
+      ) : picking ? null : (
+        <PanelEmpty>
+          {elsewhere > 0
+            ? `Nothing from this chat. ${elsewhere} followed from other chats.`
+            : "Pull requests and releases this chat makes show up here by themselves."}
+        </PanelEmpty>
+      )}
+    </PanelSection>
+  );
+}

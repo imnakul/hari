@@ -12,6 +12,7 @@ import { GlassBackdrop } from "../../../app/shell/GlassBackdrop";
 import type { RecentProject } from "../../projects/model/recents";
 import { peekNotes } from "../../notes/notes";
 import { noteMatchesQuery } from "../../notes/sessionNotes";
+import { isCheckTask } from "../../checks/model/checkTasks";
 import { peekTasks } from "../../tasks/tasks";
 import { taskMatchesQuery } from "../../tasks/sessionTasks";
 import { SessionNotesTab } from "./SessionNotesTab";
@@ -642,7 +643,7 @@ function SessionPanel({
         timeline: points.length,
         bookmarks: bookmarks.length,
         files: files.length,
-        tasks: searchCount(peekTasks(), (task) => taskMatchesQuery(task, searchText)),
+        tasks: searchCount(peekTasks(), (task) => !isCheckTask(task) && taskMatchesQuery(task, searchText)),
         notes: searchCount(peekNotes(), (note) => noteMatchesQuery(note, searchText)),
       }
     : null;

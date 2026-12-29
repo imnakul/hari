@@ -253,6 +253,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "aside ask browser side panel hari models port",
   },
   {
+    id: "webhooks",
+    section: "connections",
+    label: "Webhooks",
+    keywords: "github tunnel cloudflare cloudflared pull request build notify instant port",
+  },
+  {
     id: "remote-machines",
     section: "connections",
     label: "Your machines",
@@ -659,6 +665,18 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     section: "chat",
     label: "Image previews",
     keywords: "picture photo screenshot thumbnail show in chat replies hover always off table",
+  },
+  {
+    id: "auto-checks",
+    section: "chat",
+    label: "Collect things to check",
+    keywords: "to check test steps checklist tasks panel composer notes replies",
+  },
+  {
+    id: "auto-follow",
+    section: "chat",
+    label: "Follow pull requests and releases",
+    keywords: "github pr build actions release watch status alert panel composer",
   },
   {
     id: "visual-answers",

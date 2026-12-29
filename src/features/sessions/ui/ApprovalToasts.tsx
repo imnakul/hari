@@ -9,6 +9,7 @@ import type {
   ApprovalScope,
 } from "../../../integrations/harness";
 import type { PendingApprovalNotice } from "../../notifications/model/approvalToast";
+import { FollowToast, useFollowAlerts } from "../../following/ui/FollowToast";
 import type { UnsentNotice } from "../model/unsentMessage";
 import { LAYER, TOAST_TOP } from "../../../shared/lib/layers";
 import {
@@ -46,7 +47,9 @@ export function ApprovalToasts({
   topOffset = TOAST_TOP,
 }: Props) {
   useProjectNotificationPreferences();
-  if (notices.length === 0 && unsent.length === 0) return null;
+  // Fork (L-589): news about followed pull requests and builds.
+  const follows = useFollowAlerts();
+  if (notices.length === 0 && unsent.length === 0 && follows.length === 0) return null;
 
   return createPortal(
     <div
@@ -70,6 +73,9 @@ export function ApprovalToasts({
           onResend={onResend}
           onDismiss={onDismissUnsent}
         />
+      ))}
+      {follows.map((item) => (
+        <FollowToast key={item.id} item={item} onFocusSession={onFocusSession} />
       ))}
     </div>,
     document.body,

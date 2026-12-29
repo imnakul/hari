@@ -1,3 +1,4 @@
+import { isCheckTask } from "../../checks/model/checkTasks";
 import { listen } from "@tauri-apps/api/event";
 import {
   useCallback,
@@ -73,7 +74,7 @@ function usePickerTaskList(enabled: boolean): Task[] | null {
     let cancelled = false;
     loadTasks()
       .then((next) => {
-        if (!cancelled) setTasks(next);
+        if (!cancelled) setTasks(next.filter((task) => !isCheckTask(task)));
       })
       .catch((error: unknown) =>
         console.warn("Could not load tasks for #:", error),

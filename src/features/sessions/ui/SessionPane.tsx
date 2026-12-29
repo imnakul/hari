@@ -18,6 +18,9 @@ import {
   X,
 } from "../../../shared/ui/icons";
 import { BrowserPanelButton } from "../../browser/ui/BrowserPanelButton";
+import { takeCheckReply, useCheckReplyWaiting } from "../../checks/model/checkReply";
+import { ChatPanelButton } from "../../checks/ui/ChatPanelButton";
+import { openPanelItem } from "../model/sessionPanelPlace";
 import { useSessionSnapshot } from "../model/sessionStateStore";
 import {
   memo,
@@ -1044,6 +1047,13 @@ const LocalSessionPane = memo(function LocalSessionPane({
     window.addEventListener(ADD_TO_CHAT_EVENT, onAdd);
     return () => window.removeEventListener(ADD_TO_CHAT_EVENT, onAdd);
   }, [addSelectionToChat, addToChatTarget]);
+  // "Doesn't work" in the composer panel (L-588) writes the item into this chat's composer.
+  const checkReplyWaiting = useCheckReplyWaiting(session.id);
+  useEffect(() => {
+    if (!visible || !checkReplyWaiting) return;
+    const text = takeCheckReply(session.id);
+    if (text) addSelectionToChat(text, "plain");
+  }, [addSelectionToChat, checkReplyWaiting, session.id, visible]);
   const workCwd = sessionWorkCwd(session);
   const reviewHidden =
     remote ||
@@ -1300,6 +1310,17 @@ const LocalSessionPane = memo(function LocalSessionPane({
             />
           ) : null}
           <BrowserPanelButton />
+          <span aria-hidden className="mx-0.5 h-3.5 w-px bg-content/15" />
+          {visible ? (
+            <ChatPanelButton
+              key={session.id}
+              chat={{ id: session.id, cwd: session.cwd }}
+              onOpenTasks={(taskId) => {
+                if (taskId) openPanelItem(session.id, "tasks", taskId);
+                saveSessionPanelView({ open: true, tab: "tasks" });
+              }}
+            />
+          ) : null}
           <button
             type="button"
             onClick={toggleSessionPanel}

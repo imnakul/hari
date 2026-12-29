@@ -23,7 +23,7 @@ import { ZenSplit } from "../../zen/ui/ZenSplit";
 import { ChevronDown, File } from "../../../shared/ui/icons";
 import { RevealHeight } from "../../../shared/ui/RevealHeight";
 import type { Block, Session } from "../model/session";
-import { panelPlace, rememberPanelPlace } from "../model/sessionPanelPlace";
+import { OPEN_PANEL_ITEM_EVENT, panelPlace, rememberPanelPlace } from "../model/sessionPanelPlace";
 import { OpenItemBar, OverviewGroupLabel, OverviewItemRow } from "./OverviewItemRow";
 import { useLiveList } from "./useLiveList";
 import { useLookExperiment } from "../../settings/model/lookExperimentFlags";
@@ -138,6 +138,17 @@ export function SessionTasksTab({
   useEffect(() => {
     if (openId && !loading && !items.some((task) => task.id === openId)) setOpenId(null);
   }, [items, loading, openId]);
+
+  // The composer panel (L-588) can pick a task while this tab is already open.
+  useEffect(() => {
+    const onOpen = (event: Event): void => {
+      if (!(event instanceof CustomEvent)) return;
+      const place = panelPlace(session.id, "tasks").openId;
+      if (event.detail?.sessionId === session.id && event.detail?.tab === "tasks") setOpenId(place);
+    };
+    window.addEventListener(OPEN_PANEL_ITEM_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_PANEL_ITEM_EVENT, onOpen);
+  }, [session.id]);
 
   const open = (id: string | null): void => {
     setOpenId(id);

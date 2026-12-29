@@ -40,6 +40,9 @@ import { checkMobileApproval } from "../features/mobile/model/mobileApproval";
 import { sessionConversationPage } from "../features/agent-app/model/sessionConversation";
 import { useMobileWorkspace } from "../features/mobile/hooks/useMobileWorkspace";
 import { useAsideLink } from "../features/aside-link/hooks/useAsideLink";
+import { saveChecksFromReply } from "../features/checks/model/checkItems";
+import { useFollowing } from "../features/following/hooks/useFollowing";
+import { followFromReply } from "../features/following/model/followCheck";
 import { ASIDE_HARNESSES } from "../features/aside-link/model/asideModels";
 import { asideChatFor } from "../features/aside-link/model/asideConversations";
 import { resumeInAside } from "../features/aside-link/model/asideResume";
@@ -11743,6 +11746,12 @@ function Workspace({
               void (providerFailureSeen
                 ? announceSessionFailed(finished, visible)
                 : announceSessionFinished(finished, visible));
+            // Fork (L-588, L-589): things to test, and pull requests or releases to follow.
+            if (finished && !providerFailureSeen && !isHabitRun(sessionId)) {
+              if (!monoForSession(sessionId))
+                void saveChecksFromReply(finished).catch(() => undefined);
+              followFromReply(finished);
+            }
           }, 0);
           notifyReviewChanged(sessionId);
           notifyGitChanged();
@@ -12811,6 +12820,9 @@ function Workspace({
       return { sessionId: session.id, ...(queued ? { queued: commandId } : {}) };
     },
   });
+
+  // Fork (L-589): followed pull requests and builds, looked up while Hari is open.
+  useFollowing();
 
   // Fork (L-274): Aside's "Ask Aside" panel runs its chats as sessions in the CLI project.
   useAsideLink({

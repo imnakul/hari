@@ -19,7 +19,10 @@ export type CenterNotificationKind =
   | "automationFailed"
   /** Fork (L-494): a scheduled prompt ran, or couldn't. */
   | "scheduleSent"
-  | "scheduleFailed";
+  | "scheduleFailed"
+  /** Fork (L-589): a followed pull request or build changed, or went wrong. */
+  | "followUpdate"
+  | "followFailed";
 
 export type CenterNotification = {
   id: string;
@@ -64,6 +67,8 @@ const KINDS: readonly string[] = [
   "automationFailed",
   "scheduleSent",
   "scheduleFailed",
+  "followUpdate",
+  "followFailed",
 ];
 
 function optionalString(value: unknown): value is string | undefined {
@@ -196,6 +201,8 @@ export const CENTER_KIND_LABEL: Record<CenterNotificationKind, string> = {
   automationFailed: "Automation failed",
   scheduleSent: "Scheduled prompt sent",
   scheduleFailed: "Scheduled prompt failed",
+  followUpdate: "Pull request or build",
+  followFailed: "Pull request or build needs you",
 };
 
 /** Records a finished automation run; cancelled runs are left out by callers. */

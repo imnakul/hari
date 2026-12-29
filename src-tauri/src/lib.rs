@@ -31,6 +31,7 @@ mod debug_inspector;
 mod devin_config;
 mod devin_usage;
 mod external_editor;
+mod follow;
 mod fs;
 mod git_admission;
 mod gitlab;
@@ -122,6 +123,7 @@ mod trackpad_zoom;
 #[cfg(target_os = "windows")]
 mod tray;
 // Only Windows uses all of this module; the rest compiles it for its tests.
+mod webhooks;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod webview_recovery;
 mod window;
@@ -492,6 +494,7 @@ pub fn run() {
             }
             aside_link::init(app.handle())?;
             browser_link::init(app.handle())?;
+            webhooks::init(app.handle())?;
             reminders::init(app.handle());
             scheduled_prompts::init(app.handle());
             checkpoint::init(app.handle())?;
@@ -577,6 +580,13 @@ pub fn run() {
             browser_link::browser_link_reply,
             browser_link::browser_link_install_extension,
             browser_link::browser_link_open_extensions_page,
+            follow::follow_status,
+            follow::follow_candidates,
+            webhooks::webhooks_status,
+            webhooks::webhooks_configure,
+            webhooks::webhooks_test,
+            webhooks::webhooks_add_repo,
+            webhooks::webhooks_remove_repo,
             mobile_access::mobile_status,
             mobile_access::mobile_configure,
             mobile_access::mobile_invite,

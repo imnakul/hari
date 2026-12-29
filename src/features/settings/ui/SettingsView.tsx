@@ -5,6 +5,9 @@ import { ConnectionsSettings } from "../../connections/ui/ConnectionsSettings";
 import { CloudSyncSettings } from "../../cloud-sync/ui/CloudSyncSettings";
 import { MobileSettings } from "../../mobile/ui/MobileSettings";
 import { AsideLinkSettings } from "../../aside-link/ui/AsideLinkSettings";
+import { autoChecks } from "../../checks/model/checkItems";
+import { autoFollow } from "../../following/model/followStore";
+import { WebhooksSettings } from "../../webhooks/ui/WebhooksSettings";
 import {
   useActivePaneStyle,
   useInactivePaneDim,
@@ -974,6 +977,7 @@ export function SettingsView({
                     <CloudSyncSettings />
                   </div>
                   <AsideLinkSettings />
+                  <WebhooksSettings />
                 </div>
               ) : null}
               {section === "appearance" ? (
@@ -1835,6 +1839,8 @@ function ChatPage() {
   const codeWrap = useCodeWrap();
   const linkPreviewMode = useLinkPreviewMode();
   const imagePreviewMode = useImagePreviewMode();
+  const autoChecksChoice = autoChecks.use();
+  const autoFollowChoice = autoFollow.use();
   const visualDefault = useVisualDefault();
   const linkCardStyle = useLinkCardStyle();
   const terminalLinkTarget = useTerminalLinkTarget();
@@ -2080,6 +2086,28 @@ function ChatPage() {
               { value: "always", label: "Always" },
             ]}
             onChange={saveImagePreviewMode}
+          />
+        </Row>
+        <Row
+          id="auto-checks"
+          label="Collect things to check"
+          description="When a reply ends with steps for you to test, they go to To check in the panel beside the Browser button. This reads the finished reply on this computer; it uses no extra tokens. Your own notes there work either way."
+        >
+          <Toggle
+            label="Collect things to check"
+            on={autoChecksChoice === "on"}
+            onChange={(on) => autoChecks.save(on ? "on" : "off")}
+          />
+        </Row>
+        <Row
+          id="auto-follow"
+          label="Follow pull requests and releases"
+          description="When a chat opens a pull request or pushes a release tag, Hari watches it on GitHub with your gh sign-in and tells you how it ends. No AI is involved. Settings, Connections, Webhooks makes this instant."
+        >
+          <Toggle
+            label="Follow pull requests and releases"
+            on={autoFollowChoice === "on"}
+            onChange={(on) => autoFollow.save(on ? "on" : "off")}
           />
         </Row>
         <Row

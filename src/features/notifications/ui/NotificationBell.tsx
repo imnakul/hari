@@ -42,7 +42,8 @@ function NotificationCard({
   const failed =
     item.kind === "failed" ||
     item.kind === "automationFailed" ||
-    item.kind === "scheduleFailed";
+    item.kind === "scheduleFailed" ||
+    item.kind === "followFailed";
   const meta = [
     item.cwd ? projectName(item.cwd) : null,
     item.harness ? HARNESS_TITLE[item.harness] : null,

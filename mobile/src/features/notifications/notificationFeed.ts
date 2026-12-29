@@ -17,6 +17,8 @@ export const FEED_KINDS = [
   "automationFailed",
   "scheduleSent",
   "scheduleFailed",
+  "followUpdate",
+  "followFailed",
 ] as const;
 export type FeedKind = (typeof FEED_KINDS)[number];
 
@@ -156,6 +158,8 @@ const ACTION: Record<FeedKind, string> = {
   automationFailed: "Automation failed",
   scheduleSent: "Scheduled prompt sent",
   scheduleFailed: "Scheduled prompt failed",
+  followUpdate: "Pull request or build",
+  followFailed: "Pull request or build needs you",
 };
 
 /**

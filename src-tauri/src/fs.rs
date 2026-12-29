@@ -3207,7 +3207,7 @@ fn github_pr_head_filter(repo: &str, branch: &str) -> Option<String> {
     Some(format!("{owner}:{branch}"))
 }
 
-fn git_github_repo_for(root: &Path) -> Result<String, String> {
+pub(crate) fn git_github_repo_for(root: &Path) -> Result<String, String> {
     let json = gh_checked(root, &["repo", "view", "--json", "nameWithOwner"])?;
     #[derive(Deserialize)]
     struct View {
@@ -4289,7 +4289,7 @@ fn github_pr_check_from_row(row: GitHubStatusCheckRow) -> GitHubPrCheck {
 /// An unfinished CheckRun reports its execution state instead of a stale
 /// conclusion. Only a completed or entirely missing status trusts the
 /// conclusion; any other nonempty status stays unknown.
-fn github_check_state(status: &str, conclusion: &str) -> String {
+pub(crate) fn github_check_state(status: &str, conclusion: &str) -> String {
     match status.trim().to_ascii_uppercase().as_str() {
         "QUEUED" | "IN_PROGRESS" | "PENDING" | "WAITING" | "REQUESTED" => {
             return "pending".into();
@@ -4630,7 +4630,7 @@ fn gh_stdout(root: &Path, args: &[&str]) -> Option<String> {
     gh_run(root, args, false).ok()
 }
 
-fn gh_checked(root: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn gh_checked(root: &Path, args: &[&str]) -> Result<String, String> {
     gh_run(root, args, false)
 }
 

@@ -31,6 +31,16 @@ export function rememberPanelPlace(
 }
 
 /** Drops a chat's places, for a deleted or closed chat. */
+/** Asks an already open tab to show an item; `rememberPanelPlace` covers a closed one. */
+export const OPEN_PANEL_ITEM_EVENT = "monocode:open-panel-item";
+
+export function openPanelItem(sessionId: string, tab: PlaceTab, openId: string): void {
+  rememberPanelPlace(sessionId, tab, { openId });
+  window.dispatchEvent(
+    new CustomEvent(OPEN_PANEL_ITEM_EVENT, { detail: { sessionId, tab, openId } }),
+  );
+}
+
 export function forgetPanelPlaces(sessionId: string): void {
   places.delete(key(sessionId, "tasks"));
   places.delete(key(sessionId, "notes"));
