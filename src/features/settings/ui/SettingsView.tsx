@@ -473,6 +473,7 @@ import {
   useLinkCardStyle,
   useLinkPreviewMode,
 } from "../model/linkPreviewSettings";
+import { saveImagePreviewMode, useImagePreviewMode } from "../model/imagePreviewSettings";
 import {
   saveTerminalLinkTarget,
   useTerminalLinkTarget,
@@ -1833,6 +1834,7 @@ function ChatPage() {
   const pacedReveal = usePacedReveal();
   const codeWrap = useCodeWrap();
   const linkPreviewMode = useLinkPreviewMode();
+  const imagePreviewMode = useImagePreviewMode();
   const visualDefault = useVisualDefault();
   const linkCardStyle = useLinkCardStyle();
   const terminalLinkTarget = useTerminalLinkTarget();
@@ -2064,6 +2066,22 @@ function ChatPage() {
             />
           </Row>
         ) : null}
+        <Row
+          id="image-previews"
+          label="Image previews"
+          description="Preview image files that replies name. On hover shows a thumbnail when you point at the name; Always shows the image itself once the reply finishes, in tables too, with its name under it. A long list shows the first six and a button for the rest."
+        >
+          <Segmented
+            label="Image previews"
+            value={imagePreviewMode}
+            options={[
+              { value: "off", label: "Off" },
+              { value: "hover", label: "On hover" },
+              { value: "always", label: "Always" },
+            ]}
+            onChange={saveImagePreviewMode}
+          />
+        </Row>
         <Row
           id="terminal-links"
           label="Web links"

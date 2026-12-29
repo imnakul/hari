@@ -655,6 +655,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "url web page card image title description hover always off rich style compact wide large",
   },
   {
+    id: "image-previews",
+    section: "chat",
+    label: "Image previews",
+    keywords: "picture photo screenshot thumbnail show in chat replies hover always off table",
+  },
+  {
     id: "visual-answers",
     section: "chat",
     label: "Visual answers",

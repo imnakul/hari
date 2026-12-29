@@ -72,14 +72,14 @@ import { BlockActions, useBlockActionCount } from "./BlockActions";
 import type { SessionBlockKind } from "../model/sessionPanel";
 import { HoverBlockActions } from "./HoverBlockActions";
 import { DocumentImage, ImageAltText } from "./DocumentImage";
-import { isLocalMediaPath, LocalMedia } from "./LocalMedia";
+import { isLocalMediaPath } from "./LocalMedia";
 import {
-  ImagePathHoverPreview,
   WebLinkCardLink,
   WebLinkChipLabel,
   WebLinkHoverPreview,
 } from "./ChatHoverPreviews";
 import { useLinkPreviewMode } from "../../settings/model/linkPreviewSettings";
+import { useImagePreviewMode } from "../../settings/model/imagePreviewSettings";
 import { isImagePath } from "../../files/model/filePreview";
 import {
   rehypeHoldImageSources,
@@ -87,6 +87,21 @@ import {
 } from "./documentImageSources";
 import { rehypeHardBreaks } from "./hardBreaks";
 import { rehypeSoleLinks } from "./soleLinks";
+import { rehypeSoleImages } from "./soleImages";
+import {
+  ReplyImageCard,
+  ReplyImageHover,
+  ReplyImagesContext,
+  ReplyImagesMore,
+  ReplyMedia,
+  type ReplyImagesValue,
+} from "./ReplyImages";
+import {
+  localFolderPath,
+  locateReplyFile,
+  openReplyFolder,
+  replyFileCandidates,
+} from "../model/replyPaths";
 import { rehypeReplyMarks } from "./replyMarks";
 import { ReplyCheck, ReplyOptionRow } from "./ReplyChoices";
 import { replyQuestions } from "../model/replyChoices";
@@ -207,6 +222,7 @@ type FileLinkMenu = {
   y: number;
   path: string;
   navigation?: EditorNavigation;
+  folder?: boolean;
 };
 
 const FileOpenContext = createContext<{
@@ -217,6 +233,9 @@ const FileOpenContext = createContext<{
     path: string,
     navigation?: EditorNavigation,
   ) => void;
+  /** Fork (L-586): chats only, folder paths open the folder. */
+  onOpenFolder?: (path: string) => void;
+  onFolderContextMenu?: (event: ReactMouseEvent, path: string) => void;
   /**
    * The Markdown file a preview shows and the project it may load images
    * from. Unset in chat, where images keep their own rules.
@@ -262,6 +281,12 @@ function fileLinkMenuItems(
       : []),
   ];
 }
+
+const FOLDER_MENU_ITEMS: ExplorerMenuItem[] = [
+  { kind: "item", id: "open-folder", label: "Open Folder" },
+  { kind: "sep" },
+  { kind: "item", id: "copy-path", label: "Copy Path" },
+];
 
 const LANGUAGE_FROM_EXT: Record<string, string> = {
   sh: "bash",
@@ -404,7 +429,7 @@ function MarkdownLink({
   );
   if (localMedia && file && isLocalMediaPath(file.path)) {
     return (
-      <LocalMedia
+      <ReplyMedia
         path={file.path}
         label={label}
         onOpen={onOpenFile ? () => onOpenFile(file.path) : undefined}
@@ -433,8 +458,10 @@ function MarkdownCode({
   className,
   node,
   onContextMenu,
+  "data-image-card": imagePlace,
+  "data-image-rest": imageRest,
   ...props
-}: MarkdownCodeProps) {
+}: MarkdownCodeProps & { "data-image-card"?: string; "data-image-rest"?: string }) {
   const incomplete = useIsCodeFenceIncomplete();
   // Before the inline/mermaid returns so hook order never changes.
   const wrap = useCodeWrap();
@@ -443,15 +470,20 @@ function MarkdownCode({
   if (!block) {
     const text = textContent(children);
     const fileName = inlineFileName(text);
-    const { cwd, onOpenFile, onFileContextMenu } = useContext(FileOpenContext);
+    const { cwd, onOpenFile, onFileContextMenu, onOpenFolder, onFolderContextMenu } =
+      useContext(FileOpenContext);
     const localMedia = useContext(LocalMediaContext);
+    const replyImages = useContext(ReplyImagesContext);
     const file = fileName
       ? resolveWorkspaceFileReference(text, cwd)
       : undefined;
+    const folder = !file && onOpenFolder ? localFolderPath(text, cwd) : undefined;
     const open =
       file && onOpenFile
         ? () => onOpenFile(file.path, file.navigation)
-        : undefined;
+        : folder && onOpenFolder
+          ? () => onOpenFolder(folder)
+          : undefined;
     const chip = (
       <code
         {...props}
@@ -464,8 +496,9 @@ function MarkdownCode({
         onClick={open}
         onContextMenu={(event) => {
           onContextMenu?.(event);
-          if (event.defaultPrevented || !file || !onFileContextMenu) return;
-          onFileContextMenu(event, file.path, file.navigation);
+          if (event.defaultPrevented) return;
+          if (folder) onFolderContextMenu?.(event, folder);
+          else if (file) onFileContextMenu?.(event, file.path, file.navigation);
         }}
         onKeyDown={
           open
@@ -482,15 +515,31 @@ function MarkdownCode({
           <span aria-hidden="true">
             <FileTypeIcon name={fileName} isDir={false} size={14} />
           </span>
+        ) : folder ? (
+          <span aria-hidden="true">
+            <FileTypeIcon name={folder} isDir size={14} />
+          </span>
         ) : null}
         {children}
       </code>
     );
-    return localMedia && file && isImagePath(file.path) ? (
-      <ImagePathHoverPreview path={file.path}>{chip}</ImagePathHoverPreview>
-    ) : (
-      chip
-    );
+    if (localMedia && file && isImagePath(file.path)) {
+      if (replyImages.cards && imagePlace !== undefined)
+        return (
+          <ReplyImageCard
+            path={file.path}
+            name={text.trim()}
+            place={imagePlace}
+            rest={imageRest !== undefined}
+            onOpen={open}
+          >
+            {chip}
+          </ReplyImageCard>
+        );
+      return <ReplyImageHover path={file.path}>{chip}</ReplyImageHover>;
+    }
+    // A copy made to show an image under its line shows nothing without one.
+    return imagePlace === "below" ? null : chip;
   }
 
   const meta = codeMeta(node);
@@ -770,7 +819,7 @@ function MarkdownImageContent({
       const path = decodeURIComponent(
         url.slice(PROJECT_MARKDOWN_IMAGE_PREFIX.length),
       );
-      if (localMedia && isLocalMediaPath(path)) return <LocalMedia path={path} label={alt ?? ""} onOpen={onOpenFile ? () => onOpenFile(path) : undefined} fallback={null} />;
+      if (localMedia && isLocalMediaPath(path)) return <ReplyMedia path={path} label={alt ?? ""} onOpen={onOpenFile ? () => onOpenFile(path) : undefined} fallback={null} />;
       return <ProjectMarkdownImage {...props} path={path} alt={alt} />;
     } catch {
       return alt ? (
@@ -809,7 +858,7 @@ function MarkdownImageContent({
       : undefined;
   if (file && isLocalMediaPath(file.path)) {
     return (
-      <LocalMedia
+      <ReplyMedia
         path={file.path}
         label={alt ?? ""}
         onOpen={onOpenFile ? () => onOpenFile(file.path) : undefined}
@@ -838,6 +887,11 @@ function MarkdownImageContent({
  * MarkdownImage. A `<source>` would make the webview fetch its own URL
  * instead, so documents drop them.
  */
+function MarkdownImageMore({ "data-names": names = "" }: { "data-names"?: string }) {
+  const { cwd } = useContext(FileOpenContext);
+  return <ReplyImagesMore names={names} cwd={cwd} />;
+}
+
 function MarkdownPictureSource({
   node: _node,
   ...props
@@ -856,6 +910,8 @@ const MARKDOWN_COMPONENTS = {
   // Fork (L-573, L-574): elements only `rehypeReplyMarks` writes.
   "reply-option": ReplyOptionRow,
   "reply-check": ReplyCheck,
+  // Fork (L-586): only `rehypeSoleImages` writes it.
+  "image-more": MarkdownImageMore,
 };
 
 /**
@@ -939,15 +995,54 @@ export const AgentMarkdown = memo(function AgentMarkdown({
     },
     [],
   );
+  // Fork (L-586): a file named on its own is also looked for in the folders
+  // this reply names. Read when used, so streaming text redraws no chip.
+  const replyText = useRef(text);
+  replyText.current = text;
+  const chat = !!linkPreviews;
+  const places = useCallback(
+    (path: string) => (chat ? replyFileCandidates(path, cwd, replyText.current) : []),
+    // Once more when the reply ends: it may name the folder last.
+    [chat, cwd, streaming],
+  );
+  const openFile = useMemo<OpenFileFn | undefined>(
+    () =>
+      onOpenFile &&
+      ((...args) => {
+        const [path, navigation] = args;
+        const others = places(path);
+        if (!others.length) return onOpenFile(...args);
+        void locateReplyFile(path, others).then((found) =>
+          found && found !== path
+            ? onOpenFile(found, navigation, { exact: true })
+            : onOpenFile(...args),
+        );
+      }),
+    [onOpenFile, places],
+  );
+  const openFolder = useCallback((path: string) => {
+    setFileActionError(null);
+    openReplyFolder(path).catch((error: unknown) => {
+      console.error("Failed to open folder from a reply:", error);
+      setFileActionError(`Could not open the folder: ${String(error)}`);
+    });
+  }, []);
+  const onFolderContextMenu = useCallback((event: ReactMouseEvent, path: string) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setFileMenu({ x: event.clientX, y: event.clientY, path, folder: true });
+  }, []);
   const fileOpen = useMemo(
     () => ({
       cwd,
-      onOpenFile,
+      onOpenFile: openFile,
       onFileContextMenu,
+      onOpenFolder: chat ? openFolder : undefined,
+      onFolderContextMenu,
       documentImages:
         documentPath && cwd ? { documentPath, root: cwd } : undefined,
     }),
-    [cwd, onOpenFile, onFileContextMenu, documentPath],
+    [cwd, openFile, onFileContextMenu, chat, openFolder, onFolderContextMenu, documentPath],
   );
   const imageDefinitions = useMemo(
     () => collectMarkdownImageDefinitions(text),
@@ -1000,6 +1095,20 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   const chatLinks = useMemo(
     () => ({ hover: chatLinksHover, chips: chatLinksChips }),
     [chatLinksHover, chatLinksChips],
+  );
+  const imagePreviewMode = useImagePreviewMode();
+  const [allImages, setAllImages] = useState(false);
+  const imageCards =
+    !!localMedia && imagePreviewMode === "always" && !streaming && !paced.revealing;
+  const replyImages = useMemo<ReplyImagesValue>(
+    () => ({
+      hover: imagePreviewMode !== "off",
+      cards: imageCards,
+      all: allImages,
+      showAll: () => setAllImages(true),
+      places,
+    }),
+    [imagePreviewMode, imageCards, allImages, places],
   );
   const presented = useStreamPresentation(measurement, text.length, visible);
   // Only instrumentation needs the expected block list outside Streamdown.
@@ -1078,9 +1187,10 @@ export const AgentMarkdown = memo(function AgentMarkdown({
         ? [[rehypeReplyMarks, replyQuestions(text)] satisfies Pluggable]
         : []),
       rehypeSoleLinks,
+      ...(imageCards ? [rehypeSoleImages] : []),
       ...(hardBreaks ? [rehypeHardBreaks] : []),
     ],
-    [baseRehypePlugins, hardBreaks, markReply, text],
+    [baseRehypePlugins, hardBreaks, imageCards, markReply, text],
   );
 
   const onFileMenuPick = (id: string) => {
@@ -1090,8 +1200,12 @@ export const AgentMarkdown = memo(function AgentMarkdown({
     setFileActionError(null);
 
     if (id === "open-monocode") {
-      if (fileMenu.navigation) onOpenFile?.(path, fileMenu.navigation);
-      else onOpenFile?.(path);
+      if (fileMenu.navigation) openFile?.(path, fileMenu.navigation);
+      else openFile?.(path);
+      return;
+    }
+    if (id === "open-folder") {
+      openFolder(path);
       return;
     }
 
@@ -1114,7 +1228,13 @@ export const AgentMarkdown = memo(function AgentMarkdown({
     }
     // Fork (L-369): the same file Open finds, when the name the agent wrote
     // isn't in this project.
-    const action = (cwd ? resolveOpenablePath(cwd, path) : Promise.resolve(undefined))
+    // Fork (L-586): a folder the reply names comes before a same-named file.
+    const others = fileMenu.folder ? [] : places(path);
+    const named = others.length ? locateReplyFile(path, others) : Promise.resolve(null);
+    const action = named
+      .then((found) =>
+        found ?? (cwd && !fileMenu.folder ? resolveOpenablePath(cwd, path) : undefined),
+      )
       .catch(() => undefined)
       .then((found) => run(found ?? path));
     void action.catch((error) => {
@@ -1130,13 +1250,15 @@ export const AgentMarkdown = memo(function AgentMarkdown({
       <LocalMediaContext.Provider value={!!localMedia}>
         <ChatLinksContext.Provider value={chatLinks}>
         <FileOpenContext.Provider value={fileOpen}>
+        <ReplyImagesContext.Provider value={replyImages}>
           <>
             {/* Streamdown takes no style; a contents box passes the fade timing down. */}
             <div ref={hoverRoot} className="contents" style={fadeStyle}>
+              {/* Streamdown compares its class, not its plugins, so `image-cards` makes the setting redraw. */}
               <MarkdownTableContext.Provider value={tableActions}><MarkdownCommit.Provider value={blockCommitted}>
                 <Streamdown
                   BlockComponent={DirectionalBlock}
-                  className={`agent-markdown min-w-0 font-sans text-sm leading-6 ${fading ? "word-fading" : ""} ${className ?? ""}`}
+                  className={`agent-markdown min-w-0 font-sans text-sm leading-6 ${fading ? "word-fading" : ""} ${imageCards ? "image-cards" : ""} ${className ?? ""}`}
                   components={MARKDOWN_COMPONENTS}
                   controls={false}
                   dir="auto"
@@ -1156,8 +1278,8 @@ export const AgentMarkdown = memo(function AgentMarkdown({
               <ExplorerMenu
                 x={fileMenu.x}
                 y={fileMenu.y}
-                items={fileLinkMenuItems(!!onOpenFile, !!cwd)}
-                ariaLabel="File link actions"
+                items={fileMenu.folder ? FOLDER_MENU_ITEMS : fileLinkMenuItems(!!onOpenFile, !!cwd)}
+                ariaLabel={fileMenu.folder ? "Folder actions" : "File link actions"}
                 onPick={onFileMenuPick}
                 onClose={() => setFileMenu(null)}
               />
@@ -1169,6 +1291,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
               />
             ) : null}
           </>
+        </ReplyImagesContext.Provider>
         </FileOpenContext.Provider>
         </ChatLinksContext.Provider>
       </LocalMediaContext.Provider>

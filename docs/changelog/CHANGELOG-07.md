@@ -2,6 +2,15 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-29 11:25 IST — Images show in replies, folder paths open (L-586, L-587)
+- Type: feature, fix
+- Why: a reply said "the files are in <folder>" and listed bare names. The folder was not clickable, and the names pointed into the project, so every hover said "Can't preview this image".
+- What: full folder paths open the folder (right-click copies). A bare name is looked for in the project, then in the folders that reply names, for clicking, the menu and previews. New setting Image previews: Off, On hover (default, as before), Always, which shows the image in place with its name under it, six per table or list, then "Show N more images".
+- Files: [replyPaths.ts](src/features/sessions/model/replyPaths.ts), [soleImages.ts](src/features/sessions/ui/soleImages.ts), [ReplyImages.tsx](src/features/sessions/ui/ReplyImages.tsx), [AgentMarkdown.tsx](src/features/sessions/ui/AgentMarkdown.tsx), [imagePreviewSettings.ts](src/features/settings/model/imagePreviewSettings.ts)
+- Spec: [image-previews-and-folder-links.md](../specs/image-previews-and-folder-links.md)
+- Verified: tsc (also in a clean copy), all desktop tests (`iconCatalog.test.ts` failed under load, passes alone) | manual: the list in the spec
+- Commit: not committed yet
+
 ## 2026-12-29 10:20 IST — A message that never got sent says so, with Resend (L-584, L-585)
 - Type: fix, feature
 - Why: prompts to Interactive Claude failed to send in several projects and were announced as finished. Long drafts scrolled the input box out of the hidden terminal; a pasted image path made Claude receive the lines out of order; one failure locked the chat.
