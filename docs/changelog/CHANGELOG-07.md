@@ -2,7 +2,7 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
-## 2026-12-30 23:50 IST — Empty chat: the pixel picture runs on behind the Session overview (L-607)
+## 2026-12-30 23:38 IST — Empty chat: the pixel picture runs on behind the Session overview (L-607)
 - Type: fix
 - Why: with the panel open beside a narrowed chat, the picture stopped in a hard line and left a blank block above the panel.
 - What: in an empty chat the picture keeps the full width behind the panel. The composer, the picture's buttons and a game in play stay clear of the panel.
