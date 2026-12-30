@@ -151,13 +151,24 @@ export function checkText(task: Task): string {
   return (isOwnNote(task) && task.body) || task.title;
 }
 
-/** Adds a note of the user's own to this chat's list. */
-export function addOwnNote(chat: ChatRef, text: string): Promise<Task> {
+function noteFields(text: string): { title: string; body: string } {
   const whole = text.trim();
   const title = whole.replace(/\s+/g, " ");
-  return createTask({
+  return {
     title: [...title].slice(0, TITLE_MAX).join(""),
     body: whole === title && [...title].length <= TITLE_MAX ? "" : whole,
+  };
+}
+
+/** Changes the text of a note of the user's own. */
+export function editOwnNote(id: string, text: string): Promise<Task> {
+  return updateTask(id, noteFields(text));
+}
+
+/** Adds a note of the user's own to this chat's list. */
+export function addOwnNote(chat: ChatRef, text: string): Promise<Task> {
+  return createTask({
+    ...noteFields(text),
     tags: [OWN_NOTE_TAG],
     projectCwd: projectOf(chat.cwd),
     sourceSessionId: chat.id,

@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-30 09:30 IST — Notes and checks go into your message; notes can be edited (L-588)
+- Type: feature
+- Why: own notes are things to bring up in the chat later, so they need a way into the message, and a typo should not mean adding the note again.
+- What: every note has "Add to chat", and "Doesn't work" on a check no longer closes the panel, so several items can go into one message. An added item shows a tick on its button. Click a note to change it: Enter saves, Shift+Enter starts a new line, Escape leaves it as it was. An item of another chat still opens that chat.
+- Files: [ChecksSection.tsx](src/features/checks/ui/ChecksSection.tsx), [ChatPanelButton.tsx](src/features/checks/ui/ChatPanelButton.tsx), [checkItems.ts](src/features/checks/model/checkItems.ts), [checkReply.ts](src/features/checks/model/checkReply.ts)
+- Verified: VERIFIED | manual: add two notes and a check to one message; edit a note, then Escape
+- Commit: this commit
+
 ## 2026-12-30 09:12 IST — Checks panel: no Tasks, longer notes, wider (L-588)
 - Type: change
 - Why: tasks are already in the Session overview, and an own note was cut at 200 characters.

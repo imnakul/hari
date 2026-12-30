@@ -25,9 +25,11 @@ vi.mock("../../tasks/tasks", async (original) => ({
     window.dispatchEvent(new Event("hari:tasks-changed"));
     return made;
   },
-  updateTask: async (id: string, change: { archived?: boolean; status?: Task["status"] }) => {
+  updateTask: async (id: string, change: Partial<Task> & { archived?: boolean }) => {
     const at = store.rows.findIndex((row) => row.id === id);
     const next = { ...store.rows[at]!, status: change.status ?? store.rows[at]!.status };
+    if (change.title !== undefined) next.title = change.title;
+    if (change.body !== undefined) next.body = change.body;
     if (change.archived) next.archivedAt = 1;
     else delete next.archivedAt;
     store.rows[at] = next;
@@ -133,11 +135,41 @@ it("adds an own line with Enter and is ready for the next", async () => {
   expect(input.value).toBe("");
 });
 
-it("starts a reply about an item that does not work, and closes", async () => {
+it("puts several notes and failed checks into one message, and stays open", async () => {
   await open();
   await click(byLabel("Doesn’t work: Open the menu"));
-  expect(takeCheckReply("s1")).toContain("Open the menu");
-  expect(byLabel("To check")).toBeNull();
+  await click(byLabel("Add to chat: Mind the port"));
+  expect(takeCheckReply("s1")).toBe("This doesn't work: Open the menu\n\nMind the port");
+  expect(byLabel("To check")).not.toBeNull();
+});
+
+it("changes an own note in place; Escape leaves it as it was", async () => {
+  await open();
+  const type = async (text: string): Promise<void> => {
+    const box = byLabel("Edit note") as HTMLTextAreaElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const press = async (key: string): Promise<void> => {
+    await act(async () => {
+      byLabel("Edit note")!.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+    await flush();
+  };
+  await click(byText("Mind the port"));
+  await type("Something else");
+  await press("Escape");
+  expect(byLabel("Edit note")).toBeNull();
+  expect(byText("Mind the port")).toBeTruthy();
+  await click(byText("Mind the port"));
+  await type("Mind port 5173");
+  await press("Enter");
+  expect(byText("Mind port 5173")).toBeTruthy();
+  expect(store.rows[2]!.title).toBe("Mind port 5173");
 });
 
 it("keeps a long note whole, with its line breaks", async () => {

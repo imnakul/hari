@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactElement } from "react";
 import { CheckCheck, LoaderCircle } from "../../../shared/ui/icons";
-import { Popover } from "../../../shared/ui/Popover";
+import { Popover, type PopoverDismissReason } from "../../../shared/ui/Popover";
 import { followedFor, isInProgress } from "../../following/model/followItem";
 import { useFollowedItems } from "../../following/model/followStore";
 import { useLiveList } from "../../sessions/ui/useLiveList";
@@ -29,6 +29,11 @@ export function ChatPanelButton({
     running > 0 ? `${running} in progress` : "",
   ].filter(Boolean);
   const close = useCallback(() => setOpen(false), []);
+  const cancelEdit = useRef<(() => void) | null>(null);
+  const dismiss = useCallback((reason: PopoverDismissReason) => {
+    if (reason === "escape" && cancelEdit.current) cancelEdit.current();
+    else setOpen(false);
+  }, []);
   return (
     <>
       <button
@@ -64,10 +69,10 @@ export function ChatPanelButton({
           maxHeight={560}
           role="dialog"
           aria-label="Checks and following"
-          onDismiss={close}
+          onDismiss={dismiss}
           className="flex flex-col overflow-hidden"
         >
-          <ChatPanel chat={chat} tasks={tasks} onClose={close} />
+          <ChatPanel chat={chat} tasks={tasks} cancelEdit={cancelEdit} onClose={close} />
         </Popover>
       ) : null}
     </>

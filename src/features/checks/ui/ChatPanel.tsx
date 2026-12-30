@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, RefObject } from "react";
 import { storedChoice } from "../../../shared/lib/storedChoice";
 import { SegmentedSwitch, type SegmentedOption } from "../../../shared/ui/SegmentedSwitch";
 import { FollowingSection } from "../../following/ui/FollowingSection";
@@ -24,10 +24,13 @@ export const panelScope = storedChoice(
 export function ChatPanel({
   chat,
   tasks,
+  cancelEdit,
   onClose,
 }: {
   chat: Chat;
   tasks: LiveList<Task>;
+  /** See `ChecksSection`. */
+  cancelEdit: RefObject<(() => void) | null>;
   onClose: () => void;
 }): ReactElement {
   const scope = panelScope.use();
@@ -45,7 +48,13 @@ export function ChatPanel({
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <ChecksSection chat={chat} scope={scope} tasks={tasks} onLeave={onClose} />
+        <ChecksSection
+          chat={chat}
+          scope={scope}
+          tasks={tasks}
+          cancelEdit={cancelEdit}
+          onLeave={onClose}
+        />
         <div aria-hidden className="mx-3 h-px bg-stroke" />
         <FollowingSection chat={chat} scope={scope} onLeave={onClose} />
       </div>

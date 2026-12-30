@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * Fork (L-588): text waiting for a chat's composer. "Doesn't work" on an item
+ * Fork (L-588): text waiting for a chat's composer: notes, and items that do
+ * not work, each on lines of their own. "Doesn't work" on an item
  * of another chat opens that chat first; its composer takes the text when it
  * shows. Kept in memory only: an unread one is not worth keeping.
  */
@@ -13,7 +14,8 @@ function changed(): void {
 }
 
 export function requestCheckReply(sessionId: string, text: string): void {
-  waiting.set(sessionId, text);
+  const before = waiting.get(sessionId);
+  waiting.set(sessionId, before ? `${before}\n\n${text}` : text);
   changed();
 }
 
