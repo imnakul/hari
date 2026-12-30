@@ -6,6 +6,7 @@ import {
   webhooksStatus,
   type WebhookEvent,
 } from "../../webhooks/model/webhooks";
+import { autoEvery, eventIsNew, followNew, watchedProjects } from "../model/followAuto";
 import { checkFollowed } from "../model/followCheck";
 import { isFinished, type FollowedItem } from "../model/followItem";
 import { dueItems, holdLease, releaseLease, slept, TICK_MS } from "../model/followSchedule";
@@ -29,7 +30,8 @@ export function eventConcerns(event: WebhookEvent, item: FollowedItem): boolean 
 
 /**
  * Fork (L-589): looks up followed pull requests and builds, in one Hari window
- * at a time. Does nothing while nothing is followed, and stops with the window.
+ * at a time, and what is new in projects set to Auto. Does nothing while nothing
+ * is followed and no project is on Auto, and stops with the window.
  */
 export function useFollowing(): void {
   useEffect(() => {
@@ -39,11 +41,15 @@ export function useFollowing(): void {
     let lastTick = 0;
     let settle: number | undefined;
     const wanted = new Set<string>();
+    /** When each Auto project was last looked at, and those GitHub reported on. */
+    const looked = new Map<string, number>();
+    const wantedProjects = new Set<string>();
 
     const run = async (all: boolean): Promise<void> => {
       if (stopped || busy) return;
       pruneFollowed();
-      if (!followedItems().some((item) => !isFinished(item))) return;
+      const projects = watchedProjects();
+      if (projects.length === 0 && !followedItems().some((item) => !isFinished(item))) return;
       if (!holdLease(owner, Date.now())) return;
       busy = true;
       try {
@@ -57,10 +63,21 @@ export function useFollowing(): void {
           if (stopped) return;
           await checkFollowed(item.id, item.target);
         }
+        if (all) looked.clear();
+        for (const project of projects) {
+          if (stopped) return;
+          const now = Date.now();
+          const last = looked.get(project.cwd);
+          const since = last === undefined ? Infinity : now - last;
+          const reported = wantedProjects.delete(project.cwd);
+          if (!reported && since >= 0 && since < autoEvery(project, live)) continue;
+          looked.set(project.cwd, now);
+          await followNew(project.cwd, last !== undefined);
+        }
       } finally {
         busy = false;
         // A message that came in meanwhile may be newer than what was read.
-        if (wanted.size > 0) soon();
+        if (wanted.size > 0 || wantedProjects.size > 0) soon();
       }
     };
 
@@ -88,7 +105,9 @@ export function useFollowing(): void {
     void listen<WebhookEvent>(WEBHOOK_TAURI_EVENT, ({ payload }) => {
       const concerned = followedItems().filter((item) => eventConcerns(payload, item));
       for (const item of concerned) wanted.add(item.id);
-      if (concerned.length > 0) soon();
+      const fresh = watchedProjects().filter((project) => eventIsNew(payload, project));
+      for (const project of fresh) wantedProjects.add(project.cwd);
+      if (concerned.length > 0 || fresh.length > 0) soon();
     })
       .then((stop) => {
         if (stopped) stop();

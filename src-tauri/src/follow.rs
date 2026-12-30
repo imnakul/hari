@@ -42,12 +42,27 @@ pub struct FollowCandidate {
     title: String,
     url: String,
     draft: bool,
+    branch: String,
+    /// The listed pull request a build belongs to.
+    pr: Option<u64>,
+    /// A build that is over: the Follow list leaves it out, Auto reads it.
+    ended: bool,
+}
+
+/// The newest numbers of a repository; Auto follows what is above them.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Latest {
+    repo: String,
+    pr: u64,
+    /// `None` when the builds could not be listed.
+    run: Option<u64>,
 }
 
 #[derive(Serialize)]
 pub struct FollowCandidates {
     repo: String,
     items: Vec<FollowCandidate>,
+    latest: Vec<Latest>,
 }
 
 /// `owner/name`, with nothing `gh` could read as an option or another path.
@@ -343,22 +358,23 @@ fn candidates_for(root: &Path) -> Result<FollowCandidates, String> {
         }
     }
     let mut items = Vec::new();
-    let mut listed = false;
+    let mut latest = Vec::new();
     for found in all(&repos, |repo| candidates_in(repo)) {
         match found {
-            Ok(found) => {
-                listed = true;
+            Ok((found, newest)) => {
                 items.extend(found);
+                latest.push(newest);
             }
             Err(error) => problem = error,
         }
     }
-    if !listed {
+    if latest.is_empty() {
         return Err(problem);
     }
     Ok(FollowCandidates {
         repo: repos.swap_remove(0),
         items,
+        latest,
     })
 }
 
@@ -383,7 +399,7 @@ fn all<T: Sync, R: Send>(
     })
 }
 
-fn candidates_in(repo: &str) -> Result<Vec<FollowCandidate>, String> {
+fn candidates_in(repo: &str) -> Result<(Vec<FollowCandidate>, Latest), String> {
     let root = std::env::temp_dir();
     let root = root.as_path();
     let (prs, runs) = std::thread::scope(|scope| {
@@ -398,14 +414,21 @@ fn candidates_in(repo: &str) -> Result<Vec<FollowCandidate>, String> {
                     "--limit",
                     "10",
                     "--json",
-                    "number,title,url,isDraft",
+                    "number,title,url,isDraft,headRefName,isCrossRepository",
                 ],
             )
         });
         let runs = gh_checked(
             root,
             &[
-                "run", "list", "--repo", repo, "--limit", "6", "--json", RUN_FIELDS,
+                "run",
+                "list",
+                "--repo",
+                repo,
+                "--limit",
+                "15",
+                "--json",
+                "databaseId,status,displayTitle,workflowName,url,event,headBranch",
             ],
         );
         (
@@ -413,8 +436,40 @@ fn candidates_in(repo: &str) -> Result<Vec<FollowCandidate>, String> {
             runs,
         )
     });
+    // A repository with Actions switched off has pull requests all the same.
+    let runs = runs.and_then(|json| parse(&json)).unwrap_or(Value::Null);
+    Ok(listed(repo, &parse(&prs?)?, &runs))
+}
+
+/// The pull request whose checks a build is part of. A fork's branch can have
+/// the name of one here, so its pull request only counts for its own builds.
+fn pr_of(run: &Value, prs: &[Value]) -> Option<u64> {
+    let branch = text(run, "headBranch");
+    let for_pr = text(run, "event").starts_with("pull_request");
+    prs.iter()
+        .find(|pr| {
+            !branch.is_empty()
+                && text(pr, "headRefName") == branch
+                && (for_pr || pr["isCrossRepository"].as_bool() != Some(true))
+        })
+        .and_then(|pr| pr["number"].as_u64())
+}
+
+fn listed(repo: &str, prs: &Value, runs: &Value) -> (Vec<FollowCandidate>, Latest) {
+    let prs = prs.as_array().map(Vec::as_slice).unwrap_or_default();
+    let highest = |rows: &[Value], name: &str| {
+        rows.iter()
+            .filter_map(|row| row[name].as_u64())
+            .max()
+            .unwrap_or(0)
+    };
+    let latest = Latest {
+        repo: repo.into(),
+        pr: highest(prs, "number"),
+        run: runs.as_array().map(|runs| highest(runs, "databaseId")),
+    };
     let mut items = Vec::new();
-    for pr in parse(&prs?)?.as_array().into_iter().flatten() {
+    for pr in prs {
         if let Some(number) = pr["number"].as_u64() {
             items.push(FollowCandidate {
                 target: FollowTarget {
@@ -427,14 +482,14 @@ fn candidates_in(repo: &str) -> Result<Vec<FollowCandidate>, String> {
                 title: text(pr, "title"),
                 url: text(pr, "url"),
                 draft: pr["isDraft"].as_bool().unwrap_or(false),
+                branch: text(pr, "headRefName"),
+                pr: None,
+                ended: false,
             });
         }
     }
-    // A repository with Actions switched off has pull requests all the same.
-    let runs = runs.and_then(|json| parse(&json)).unwrap_or(Value::Null);
     for run in runs.as_array().into_iter().flatten() {
-        let done = text(run, "status").eq_ignore_ascii_case("completed");
-        if let (false, Some(id)) = (done, run["databaseId"].as_u64()) {
+        if let Some(id) = run["databaseId"].as_u64() {
             items.push(FollowCandidate {
                 target: FollowTarget {
                     kind: "build".into(),
@@ -450,10 +505,13 @@ fn candidates_in(repo: &str) -> Result<Vec<FollowCandidate>, String> {
                 ),
                 url: text(run, "url"),
                 draft: false,
+                branch: text(run, "headBranch"),
+                pr: pr_of(run, prs),
+                ended: text(run, "status").eq_ignore_ascii_case("completed"),
             });
         }
     }
-    Ok(items)
+    (items, latest)
 }
 
 #[tauri::command]
@@ -553,6 +611,33 @@ mod tests {
         assert!(build_jobs(&target("build", "a", Some("v1"))).is_err());
         assert!(build_jobs(&target("build", "a/b", Some("--web"))).is_err());
         assert!(build_jobs(&target("build", "a/b", None)).is_err());
+    }
+
+    #[test]
+    fn the_list_knows_the_newest_numbers_and_whose_build_it_is() {
+        let prs = json!([
+            { "number": 9, "headRefName": "main", "isCrossRepository": true },
+            { "number": 7, "headRefName": "search", "isCrossRepository": false }
+        ]);
+        let run = |id: u64, event: &str, branch: &str, status: &str| json!({ "databaseId": id, "event": event, "headBranch": branch, "status": status });
+        let runs = json!([
+            run(50, "push", "main", "in_progress"),
+            run(49, "pull_request", "main", "queued"),
+            run(48, "push", "search", "completed"),
+        ]);
+        let (items, latest) = listed("a/b", &prs, &runs);
+        assert_eq!((latest.pr, latest.run), (9, Some(50)));
+        let builds: Vec<_> = items[2..]
+            .iter()
+            .map(|item| (item.pr, item.ended))
+            .collect();
+        assert_eq!(
+            builds,
+            vec![(None, false), (Some(9), false), (Some(7), true)]
+        );
+        // Builds that could not be listed are not the same as none.
+        assert_eq!(listed("a/b", &prs, &Value::Null).1.run, None);
+        assert_eq!(listed("a/b", &json!([]), &json!([])).1.run, Some(0));
     }
 
     #[test]

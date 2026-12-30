@@ -21,7 +21,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       return { ...schedule("saved"), ...args?.schedule };
     }
     if (command === "session_list_by_project") return [];
-    return { repo: "me/app", items: [] };
+    return { repo: "me/app", items: [], latest: [{ repo: "me/app", pr: 3, run: 9 }] };
   }),
 }));
 vi.mock("@tauri-apps/api/webview", () => ({
@@ -284,4 +284,15 @@ it("shows a loader on the button while this chat's followed work runs", async ()
   await act(async () => void patchFollowed(id, (item) => ({ ...item, state: "passed" })));
   expect(spins()).toBe(false);
   await act(async () => unfollow(id));
+});
+
+it("turns Auto on and off for the project", async () => {
+  await open();
+  const auto = (): HTMLElement => byText("Auto")!;
+  expect(auto().getAttribute("aria-pressed")).toBe("false");
+  await click(auto());
+  expect(auto().getAttribute("aria-pressed")).toBe("true");
+  expect(document.body.textContent).toContain("New pull requests and builds of this project");
+  await click(auto());
+  expect(auto().getAttribute("aria-pressed")).toBe("false");
 });

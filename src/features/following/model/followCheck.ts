@@ -31,11 +31,22 @@ export type FollowCandidate = {
   title: string;
   url: string;
   draft?: boolean;
+  /** Branch or tag. */
+  branch?: string;
+  /** The listed pull request a build belongs to. */
+  pr?: number | null;
+  /** A build that is over; only Auto looks at these. */
+  ended?: boolean;
 };
 
-export function followCandidates(
-  cwd: string,
-): Promise<{ repo: string; items: FollowCandidate[] }> {
+export type FollowCandidates = {
+  repo: string;
+  items: FollowCandidate[];
+  /** The newest numbers of every repository; `run` is null when builds could not be listed. */
+  latest: { repo: string; pr: number; run?: number | null }[];
+};
+
+export function followCandidates(cwd: string): Promise<FollowCandidates> {
   return invoke("follow_candidates", { cwd });
 }
 

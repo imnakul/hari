@@ -121,12 +121,16 @@ function capped(items: FollowedItem[]): FollowedItem[] {
 /** Follows a target; one already followed stays as it is. */
 export function follow(
   target: FollowTarget,
-  from: { cwd: string; sessionId?: string; title?: string; url?: string },
+  from: { cwd: string; sessionId?: string; title?: string; url?: string; branch?: string },
   now = Date.now(),
 ): FollowedItem {
   const id = followId(target);
   const known = followedItems().find((item) => item.id === id);
-  if (known && !isFinished(known)) return known;
+  if (known && !isFinished(known)) {
+    // Auto was faster than the chat that opened it.
+    if (known.sessionId || !from.sessionId) return known;
+    return patchFollowed(id, (item) => ({ ...item, sessionId: from.sessionId })) ?? known;
+  }
   const item: FollowedItem = {
     id,
     target,
@@ -134,11 +138,17 @@ export function follow(
     url: from.url || followUrl(target),
     cwd: from.cwd,
     ...(from.sessionId ? { sessionId: from.sessionId } : {}),
+    ...(from.branch ? { branch: from.branch } : {}),
     state: "waiting",
     detail: "",
     addedAt: now,
   };
-  write(capped([item, ...followedItems().filter((other) => other.id !== id)]));
+  // A tag stands for all its builds, also one Auto found first.
+  const sameTag = (other: FollowedItem): boolean =>
+    "tag" in target &&
+    other.branch === target.tag &&
+    other.target.repo.toLowerCase() === target.repo.toLowerCase();
+  write(capped([item, ...followedItems().filter((other) => other.id !== id && !sameTag(other))]));
   return item;
 }
 

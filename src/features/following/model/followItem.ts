@@ -36,6 +36,8 @@ export type FollowedItem = {
   /** The project it was followed from, and the chat, when there was one. */
   cwd: string;
   sessionId?: string;
+  /** The branch or tag of a build that Auto found. */
+  branch?: string;
   state: FollowState;
   /** "3 of 5 checks passed" and the like. */
   detail: string;
@@ -102,14 +104,16 @@ export function isInProgress(item: Pick<FollowedItem, "target" | "state">): bool
   return item.state === "running" || (item.target.kind === "build" && item.state === "waiting");
 }
 
-/** The items a chat shows: its own, or all of its project's. */
+/** The items a chat shows: its own and those Auto found, or all of its project's. */
 export function followedFor(
   items: readonly FollowedItem[],
   chat: { id: string; cwd: string },
   scope: "session" | "project",
 ): FollowedItem[] {
   return items.filter((item) =>
-    scope === "session" ? item.sessionId === chat.id : sameProjectPath(item.cwd, chat.cwd),
+    scope === "session" && item.sessionId
+      ? item.sessionId === chat.id
+      : sameProjectPath(item.cwd, chat.cwd),
   );
 }
 

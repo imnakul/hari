@@ -1,9 +1,10 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
-import { ExternalLink, Plus, X } from "../../../shared/ui/icons";
+import { ExternalLink, Plus, X, Zap } from "../../../shared/ui/icons";
 import { RevealHeight } from "../../../shared/ui/RevealHeight";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ChecksScope } from "../../checks/model/checkItems";
 import { parseFollowInput } from "../model/detectFollow";
+import { setAutoProject, useAutoProject } from "../model/followAuto";
 import { checkFollowed, followCandidates, type FollowCandidate } from "../model/followCheck";
 import { followedFor, followId, followName, type FollowedItem, type FollowTarget } from "../model/followItem";
 import { follow, unfollow, useFollowedItems } from "../model/followStore";
@@ -93,7 +94,7 @@ function FollowPicker({
     let left = false;
     followCandidates(chat.cwd)
       .then((next) => {
-        if (!left) setFound(next);
+        if (!left) setFound({ ...next, items: next.items.filter((item) => !item.ended) });
       })
       .catch((reason: unknown) => {
         if (!left) setProblem(String(reason));
@@ -195,6 +196,7 @@ export function FollowingSection({
   onLeave: () => void;
 }): ReactElement {
   const all = useFollowedItems();
+  const auto = useAutoProject(chat.cwd);
   const [picking, setPicking] = useState(false);
   const items = followedFor(all, chat, scope);
   const elsewhere = scope === "session" ? all.length - items.length : 0;
@@ -209,14 +211,28 @@ export function FollowingSection({
       title="Following"
       count={items.length}
       actions={
-        <PanelTextButton
-          icon={Plus}
-          expanded={picking}
-          title="Follow a pull request or build"
-          onClick={() => setPicking((now) => !now)}
-        >
-          Follow
-        </PanelTextButton>
+        <>
+          <PanelTextButton
+            icon={Zap}
+            pressed={auto !== undefined}
+            title={
+              auto
+                ? "New pull requests and builds of this project are followed by themselves. Click to stop."
+                : "Follow every new pull request and build of this project by itself"
+            }
+            onClick={() => setAutoProject(chat.cwd, !auto)}
+          >
+            Auto
+          </PanelTextButton>
+          <PanelTextButton
+            icon={Plus}
+            expanded={picking}
+            title="Follow a pull request or build"
+            onClick={() => setPicking((now) => !now)}
+          >
+            Follow
+          </PanelTextButton>
+        </>
       }
     >
       <RevealHeight open={picking}>
@@ -226,6 +242,9 @@ export function FollowingSection({
           onFollow={start}
         />
       </RevealHeight>
+      {auto?.problem ? (
+        <PanelProblem>Auto couldn’t look for new ones: {auto.problem}</PanelProblem>
+      ) : null}
       {items.length > 0 ? (
         <ul className="flex flex-col">
           {items.map((item) => (
@@ -243,7 +262,9 @@ export function FollowingSection({
         <PanelEmpty>
           {elsewhere > 0
             ? `Nothing from this chat. ${elsewhere} followed from other chats.`
-            : "Pull requests and releases this chat makes show up here by themselves."}
+            : auto
+              ? "New pull requests and builds of this project show up here by themselves."
+              : "Pull requests and releases this chat makes show up here by themselves."}
         </PanelEmpty>
       )}
     </PanelSection>

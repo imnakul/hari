@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-30 10:25 IST — Auto follows new pull requests and builds (L-589)
+- Type: feature
+- Why: only what a chat's own commands opened was followed by itself; everything else had to be picked under Follow.
+- What: an Auto button in the panel's Following section, per project. While it is on, each new pull request and build of the project's repositories is followed, looked for every 2 minutes (every 12 where GitHub reports to Hari, plus at once when it does). What exists when it is switched on is left alone, a removed item stays removed, and open items are never pushed out of a full list. A build is skipped when its pull request or tag already covers it. Builds that ended while Hari was closed are not added. Found items show in every chat of the project, until the chat that opened one claims it. No AI.
+- Files: [followAuto.ts](src/features/following/model/followAuto.ts), [followStore.ts](src/features/following/model/followStore.ts), [followItem.ts](src/features/following/model/followItem.ts), [useFollowing.ts](src/features/following/hooks/useFollowing.ts), [FollowingSection.tsx](src/features/following/ui/FollowingSection.tsx), [panelParts.tsx](src/features/checks/ui/panelParts.tsx), [follow.rs](src-tauri/src/follow.rs)
+- Verified: tsc ✅ vitest 9566 ✅ (one new test corrected after the full run, then rerun with its area) cargo fmt ✅ cargo test 1226 ✅ | manual: turn Auto on, push a commit and open a pull request from outside Hari; remove an item and wait 2 minutes; turn Auto off
+- Commit: this commit; hari-landing f578
+
 ## 2026-12-30 10:05 IST — Scheduled prompts carry files and show in the chat's panel (L-494, L-588)
 - Type: feature
 - Why: a prompt set for later could only be text, and a chat did not show what was waiting to be sent in it.

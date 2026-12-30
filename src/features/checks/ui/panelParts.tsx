@@ -37,12 +37,15 @@ export function PanelSection({
 export function PanelTextButton({
   icon: Icon,
   expanded,
+  pressed,
   title,
   onClick,
   children,
 }: {
   icon: IconComponent;
   expanded?: boolean;
+  /** For a button that switches something on and off. */
+  pressed?: boolean;
   title: string;
   onClick: () => void;
   children: ReactNode;
@@ -52,9 +55,10 @@ export function PanelTextButton({
       type="button"
       title={title}
       aria-expanded={expanded}
+      aria-pressed={pressed}
       onClick={onClick}
       className={`flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] transition-[color,background-color,scale] duration-100 hover:bg-content/10 hover:text-content active:scale-96 ${
-        expanded ? "text-content" : "text-content/55"
+        pressed ? "bg-accent/15 text-accent" : expanded ? "text-content" : "text-content/55"
       }`}
     >
       <Icon aria-hidden className="size-3.5" strokeWidth={1.75} />
