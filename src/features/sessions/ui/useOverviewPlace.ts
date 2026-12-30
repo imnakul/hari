@@ -30,6 +30,7 @@ function clearPlace(row: HTMLElement): void {
   if (column) column.style.marginRight = "";
   row.style.removeProperty("--overview-shift");
   row.style.removeProperty("--overview-room");
+  row.style.removeProperty("--overview-reserve");
   row.removeAttribute("data-overview");
   row.removeAttribute("data-overview-joined");
   row.removeAttribute("data-overview-marks");
@@ -104,6 +105,8 @@ export function useOverviewPlace({
     }
     const attached = spot.mode === "attached";
     column.style.marginRight = attached ? "" : `${spot.reserve}px`;
+    // The empty chat's pixel picture runs on behind the panel by this much.
+    row.style.setProperty("--overview-reserve", attached ? "0px" : `${spot.reserve}px`);
     const shift = attached && now.open && !opening ? spot.shift : 0;
     row.style.setProperty("--overview-shift", `${shift}px`);
     target.style.setProperty("--chat-centre-shift", `${attached ? base : 0}px`);

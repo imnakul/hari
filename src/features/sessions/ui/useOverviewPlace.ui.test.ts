@@ -77,7 +77,10 @@ it("narrows a chat with less room, and gives it back when the panel's chat goes"
   render(true);
   expect(row.getAttribute("data-overview")).toBe("beside");
   expect(column.style.marginRight).toBe("488px");
+  // The empty chat's picture gets the same width back behind the panel.
+  expect(row.style.getPropertyValue("--overview-reserve")).toBe("488px");
   render(true, false);
   expect(column.style.marginRight).toBe("");
+  expect(row.style.getPropertyValue("--overview-reserve")).toBe("");
   expect(row.hasAttribute("data-overview")).toBe(false);
 });

@@ -537,7 +537,8 @@ export function TerminalGridBackground() {
       aria-label={playing ? game.playLabel : undefined}
       className={
         playing
-          ? "absolute inset-0 z-20 overflow-hidden bg-background-base outline-none"
+          ? // Fork (L-607): a game in play stays clear of the open Session overview.
+            "absolute inset-y-0 left-0 right-[var(--overview-reserve,0px)] z-20 overflow-hidden bg-background-base outline-none"
           : "group pointer-events-auto absolute inset-x-0 top-0 z-0 h-48"
       }
     >
@@ -617,7 +618,7 @@ export function TerminalGridBackground() {
         </div>
       ) : (
         <>
-          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+          <div className="pointer-events-none absolute inset-y-0 left-0 right-[var(--overview-reserve,0px)] z-10 grid place-items-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
             <button
               type="button"
               tabIndex={-1}
@@ -637,7 +638,7 @@ export function TerminalGridBackground() {
             </button>
           </div>
           {GRID_GAMES.length > 1 ? (
-            <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-10 flex justify-center">
+            <div className="pointer-events-none absolute bottom-1.5 left-0 right-[var(--overview-reserve,0px)] z-10 flex justify-center">
               {GRID_GAMES.map((item, i) => {
                 const on = i === slide.index;
                 return (

@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-30 23:50 IST — Empty chat: the pixel picture runs on behind the Session overview (L-607)
+- Type: fix
+- Why: with the panel open beside a narrowed chat, the picture stopped in a hard line and left a blank block above the panel.
+- What: in an empty chat the picture keeps the full width behind the panel. The composer, the picture's buttons and a game in play stay clear of the panel.
+- Files: [EmptySession.tsx](src/features/sessions/ui/EmptySession.tsx), [useOverviewPlace.ts](src/features/sessions/ui/useOverviewPlace.ts), [TerminalGridBackground.tsx](src/features/terminal/ui/TerminalGridBackground.tsx)
+- Verified: tsc ✅ vitest 9591 ✅ (iconCatalog failed in the full run under load; passes alone) | browser test page with the real picture and placement code at 1200 and 1700 px: full width, composer still joined | manual: open the panel in an empty chat, and play the game with it open
+- Commit: this commit; landing f582
+
 ## 2026-12-30 22:45 IST — Session overview joined to the composer (L-607)
 - Type: change
 - Why: the panel stood at the window's far right edge, away from the chat, with empty space between.

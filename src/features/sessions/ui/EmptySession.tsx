@@ -50,7 +50,9 @@ export function EmptySession({ cwd, composer, hasChatBackground, notice }: Props
   return (
     <div
       ref={lockOverscroll}
-      className="@container relative flex h-full min-h-0 overflow-y-auto overscroll-none"
+      // Fork (L-607): reaches behind the Session overview beside the chat, so the
+      // pixel picture has no cut edge. The padding keeps the composer in place.
+      className="@container relative mr-[calc(-1*var(--overview-reserve,0px))] flex h-full min-h-0 overflow-y-auto overscroll-none pr-[var(--overview-reserve,0px)]"
     >
       {arcadeEnabled && !hasChatBackground ? <TerminalGridBackground /> : null}
       {composer ? (
