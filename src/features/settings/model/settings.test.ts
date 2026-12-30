@@ -1191,10 +1191,10 @@ describe("settings search", () => {
 
   it("ranks label matches over keyword matches, and pages last", () => {
     expect(searchSettings("glass").map((result) => result.label)).toEqual([
-      "Glass by area",
       "Glass strength",
       "Main pane glass",
       "Blur radius",
+      "Panel blur",
       "Sidebar opacity",
       "Transparent window",
       "Appearance",
@@ -1206,17 +1206,17 @@ describe("settings search", () => {
       searchSettings("glass", undefined, hidden).map((result) => result.label);
     // Fork (L-131): Windows keeps Sidebar opacity in the inset layout.
     expect(labels(INSET_LAYOUT_HIDDEN_SETTINGS)).toEqual([
-      "Glass by area",
       "Glass strength",
+      "Panel blur",
       ...(IS_WIN ? ["Sidebar opacity"] : []),
       "Transparent window",
       "Appearance",
     ]);
     expect(labels(CLASSIC_LAYOUT_HIDDEN_SETTINGS)).toEqual([
-      "Glass by area",
       "Glass strength",
       "Main pane glass",
       "Blur radius",
+      "Panel blur",
       "Sidebar opacity",
       "Appearance",
     ]);

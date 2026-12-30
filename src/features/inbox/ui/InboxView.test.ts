@@ -246,7 +246,8 @@ describe("InboxDetail layout", () => {
     expect(markup).toContain('title="Close issue panel"');
     expect(markup).not.toContain("data-app-inbox");
     expect(markup).not.toContain("bg-background-base");
-    expect(markup).not.toContain("backdrop-blur");
+    // Fork (L-599): frosted by Panel blur.
+    expect(markup).toContain("panel-glass-blur panel-backdrop");
   });
 
   it("shows when a PR was created alongside its last update", () => {

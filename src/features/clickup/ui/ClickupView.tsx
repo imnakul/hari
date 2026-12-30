@@ -619,7 +619,7 @@ export function ClickupView({
               />
               <div className="relative isolate flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-content/10">
               {/* Fork (L-564): frosted like the Share panel and Session overview. */}
-              <GlassBackdrop />
+              <GlassBackdrop panel />
               <div className="relative z-[1] flex min-h-0 flex-1 flex-col">
               {panelKind === "create" ? (
                 <CreateTaskPanel

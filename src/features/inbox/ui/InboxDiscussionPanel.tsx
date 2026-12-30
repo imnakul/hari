@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PanelLeft, RotateCcw } from "../../../shared/ui/icons";
+import { GlassBackdrop } from "../../../app/shell/GlassBackdrop";
 import { IconButton } from "../../../app/shell/TitleBar";
 import { useDragResize } from "../../../shared/hooks/useDragResize";
 import { inboxItemRef, type InboxItem } from "../model/githubTasks";
@@ -64,6 +65,7 @@ export function InboxDiscussionPanel({
       aria-label={`Ask about ${inboxItemRef(item)}`}
       className="relative flex min-h-0 shrink-0 flex-col border-l border-stroke max-[1100px]:absolute max-[1100px]:inset-0 max-[1100px]:z-10 max-[1100px]:!w-auto"
     >
+      <GlassBackdrop panel className="panel-backdrop max-[1100px]:[--panel-backdrop-blur:24px]" />
       <div
         role="separator"
         aria-label="Resize discussion"
@@ -72,7 +74,7 @@ export function InboxDiscussionPanel({
         onDoubleClick={resize.onDoubleClick}
         className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize max-[1100px]:hidden"
       />
-      <header className="flex h-11 shrink-0 items-center border-b border-stroke px-3">
+      <header className="relative flex h-11 shrink-0 items-center border-b border-stroke px-3">
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
           Ask · {inboxItemRef(item)}
         </span>
@@ -97,11 +99,11 @@ export function InboxDiscussionPanel({
         </IconButton>
       </header>
       {error ? (
-        <p role="alert" className="p-3 text-xs text-red-400">
+        <p role="alert" className="relative p-3 text-xs text-red-400">
           {error}
         </p>
       ) : null}
-      <div ref={host} className="flex min-h-0 min-w-0 flex-1 flex-col" />
+      <div ref={host} className="relative flex min-h-0 min-w-0 flex-1 flex-col" />
     </aside>
   );
 }

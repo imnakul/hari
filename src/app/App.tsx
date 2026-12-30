@@ -268,7 +268,6 @@ import {
 import { UsageFooter } from "./shell/UsageFooter";
 import { IdleHibernateWatcher } from "./shell/IdleHibernate";
 import { WallpaperVideo } from "./shell/WallpaperVideo";
-import { GlassField } from "./shell/GlassField";
 import { useProjectBranches } from "../features/source-control/hooks/useProjectBranches";
 import { useInboxActivity } from "../features/inbox/hooks/useInboxUnseen";
 import {
@@ -19545,7 +19544,6 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
           }`}
         >
           <WallpaperVideo />
-          <GlassField />
           {titleBarSpansWindow && !focusMode ? workspaceTitleBar : null}
           <SavePromptDialogHost />
           <IdleHibernateWatcher busy={sessions.some(isSessionWorking)} />

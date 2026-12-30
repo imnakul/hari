@@ -1,3 +1,4 @@
+import { GlassBackdrop } from "../../../app/shell/GlassBackdrop";
 import { useDragResize } from "../../../shared/hooks/useDragResize";
 import { PanelRight, X } from "../../../shared/ui/icons";
 import {
@@ -58,11 +59,13 @@ export function TaskPeekPane({
       className={
         below
           ? "relative flex min-h-0 min-w-0 flex-1 flex-col"
-          : `relative flex h-full min-h-0 shrink-0 flex-col border-l border-stroke transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] will-change-transform motion-reduce:transition-none ${
-              shown ? "translate-x-0 opacity-100" : "translate-x-full opacity-0"
+          : `relative flex h-full min-h-0 shrink-0 flex-col border-l border-stroke transition-transform duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] will-change-transform motion-reduce:transition-none ${
+              shown ? "translate-x-0" : "translate-x-full"
             }`
       }
     >
+      {/* Fork (L-599): it slides without fading, since a fade would switch the blur off. */}
+      {below ? null : <GlassBackdrop panel className="panel-backdrop" />}
       {below ? null : (
         <div
           role="separator"
@@ -76,7 +79,7 @@ export function TaskPeekPane({
         />
       )}
       {showBar ? (
-        <div className="flex h-9 shrink-0 items-center justify-end gap-1 border-b border-stroke px-2">
+        <div className="relative flex h-9 shrink-0 items-center justify-end gap-1 border-b border-stroke px-2">
           {below ? null : (
             <button
               type="button"
@@ -99,13 +102,15 @@ export function TaskPeekPane({
           </button>
         </div>
       ) : null}
-      <TaskEditor
-        key={task.id}
-        task={task}
-        variant="compact"
-        onOpenBeside={onOpenBeside}
-        {...editor}
-      />
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <TaskEditor
+          key={task.id}
+          task={task}
+          variant="compact"
+          onOpenBeside={onOpenBeside}
+          {...editor}
+        />
+      </div>
     </aside>
   );
 }

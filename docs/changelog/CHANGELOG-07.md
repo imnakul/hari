@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-30 09:10 IST — Panel blur, glass on the side panels; Glass by area removed (L-599, L-483)
+- Type: feature + removal
+- Why: the pull request, issue, build, task and Ask panels had no blur; menus and panels need different amounts; Glass by area added layers for little gain.
+- What: "Panel blur" (0 to 48px) in Settings → Appearance → Glass & menus sets the blur behind side panels; Menu backdrop blur is unchanged. Those five panels get the shared glass with a slight dark tint. A panel lying over a chat keeps the normal 24px. The task panel slides without fading, since a fade switches the blur off. Glass by area / by screen is gone, with its saved settings; Glass strength covers the whole window.
+- Files: [GlassBackdrop.tsx](src/app/shell/GlassBackdrop.tsx), [index.css](src/styles/index.css), [appearance.ts](src/features/settings/model/appearance.ts), [SettingsView.tsx](src/features/settings/ui/SettingsView.tsx), [LinkedPanelFrame.tsx](src/features/inbox/ui/LinkedPanelFrame.tsx), [InboxDiscussionPanel.tsx](src/features/inbox/ui/InboxDiscussionPanel.tsx), [TaskPeekPane.tsx](src/features/tasks/ui/TaskPeekPane.tsx), [SessionPanel.tsx](src/features/sessions/ui/SessionPanel.tsx)
+- Verified: VERIFIED | manual: the five panels at Panel blur 0, 24 and 48; a menu while Panel blur is 0; the task panel opening and closing
+- Commit: this commit
+
 ## 2026-12-29 22:26 IST — Following opens inside Hari, shows drafts, and finds more pull requests (L-589)
 - Type: feature + fix
 - Why: a followed pull request or build opened the browser; drafts looked like any other; some projects showed nothing to follow.

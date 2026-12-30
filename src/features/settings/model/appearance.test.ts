@@ -56,6 +56,10 @@ import {
   POPOVER_SURFACE_OPACITY_MIN,
   POPOVER_SURFACE_OPACITY_MAX,
   loadPopoverBlur,
+  loadPanelBlur,
+  savePanelBlur,
+  PANEL_BLUR_DEFAULT,
+  PANEL_BLUR_MAX,
   savePopoverBlur,
   POPOVER_BLUR_DEFAULT,
   POPOVER_BLUR_MIN,
@@ -304,6 +308,18 @@ describe("popover appearance settings", () => {
     expect(loadPopoverSurfaceOpacity()).toBe(POPOVER_SURFACE_OPACITY_DEFAULT);
     expect(loadPopoverBlur()).toBe(POPOVER_BLUR_DEFAULT);
     expect(loadPopoverHighlight()).toBe(POPOVER_HIGHLIGHT_DEFAULT);
+  });
+
+  it("keeps Panel blur apart from the menus' blur (L-599)", () => {
+    localStorage.removeItem("hari.panelBlur");
+    expect(loadPanelBlur()).toBe(PANEL_BLUR_DEFAULT);
+    savePopoverBlur(31);
+    savePanelBlur(0);
+    expect(loadPanelBlur()).toBe(0);
+    expect(loadPopoverBlur()).toBe(31);
+    savePanelBlur(PANEL_BLUR_MAX + 10);
+    expect(loadPanelBlur()).toBe(PANEL_BLUR_MAX);
+    localStorage.removeItem("hari.panelBlur");
   });
 
   it("persists and clamps menu surface controls", () => {

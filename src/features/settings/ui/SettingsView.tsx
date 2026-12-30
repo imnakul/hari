@@ -104,29 +104,9 @@ import {
   ColorSwatchRow,
 } from "../../../shared/ui/ColorPickerPopover";
 import { Popover } from "../../../shared/ui/Popover";
-import { SegmentedSwitch } from "../../../shared/ui/SegmentedSwitch";
 import { saveVisualDefault, useVisualDefault } from "../../visual/model/visualAnswers";
 import { VisualCost } from "../../visual/ui/VisualCost";
 import { VisualModeSwitch } from "../../visual/ui/VisualModeSwitch";
-import { glassMaskUrl } from "../../../app/shell/GlassField";
-import {
-  GLASS_POINT_LABELS,
-  GLASS_POINT_POSITIONS,
-  GLASS_POINTS,
-  GLASS_POINTS_FOLLOW,
-  GLASS_SCREEN_PRESETS,
-  loadGlassMode,
-  loadGlassPoints,
-  matchGlassScreenPreset,
-  saveGlassMode,
-  saveGlassPoints,
-  screenField,
-  subscribeGlassChange,
-  type GlassMode,
-  type GlassPoint,
-  type GlassPoints,
-  type GlassScreenPreset,
-} from "../model/glassField";
 import { UpdateToasts } from "./UpdateToasts";
 import {
   checkCliUpdates,
@@ -177,6 +157,7 @@ import {
   applyAccentColor,
   applyBodyGlass,
   applyPopoverBlur,
+  applyPanelBlur,
   applyPopoverHighlight,
   applyWallpaperOpacity,
   applyWallpaperPath,
@@ -184,15 +165,6 @@ import {
   applyWallpaperEffect,
   subscribeWallpaperEffectError,
   applyWindowGlassStrength,
-  applyWindowGlassAreaTints,
-  loadWindowGlassAreas,
-  saveWindowGlassAreas,
-  matchWindowGlassPreset,
-  WINDOW_GLASS_AREAS_FOLLOW,
-  WINDOW_GLASS_PRESETS,
-  type WindowGlassArea,
-  type WindowGlassAreas,
-  type WindowGlassPreset,
   applyPopoverSurfaceOpacity,
   applyTerminalFont,
   applyTerminalFontSize,
@@ -215,6 +187,9 @@ import {
   CHAT_BACKGROUND_SESSION_OPACITY_DEFAULT,
   CHAT_BACKGROUND_SCOPE_DEFAULT,
   POPOVER_BLUR_DEFAULT,
+  PANEL_BLUR_DEFAULT,
+  PANEL_BLUR_MAX,
+  PANEL_BLUR_MIN,
   POPOVER_BLUR_MAX,
   POPOVER_BLUR_MIN,
   POPOVER_HIGHLIGHT_DEFAULT,
@@ -250,6 +225,7 @@ import {
   loadChatBackgroundSessionOpacity,
   loadChatBackgroundScope,
   loadPopoverBlur,
+  loadPanelBlur,
   loadPopoverHighlight,
   loadWallpaperOpacity,
   loadWallpaperPath,
@@ -282,6 +258,7 @@ import {
   saveChatBackgroundSessionOpacity,
   saveChatBackgroundScope,
   savePopoverBlur,
+  savePanelBlur,
   savePopoverHighlight,
   saveWallpaperOpacity,
   saveWallpaperPath,
@@ -3716,6 +3693,7 @@ function useAppearanceSettings(
     loadPopoverSurfaceOpacity,
   );
   const [popoverBlur, setPopoverBlur] = useState(loadPopoverBlur);
+  const [panelBlur, setPanelBlur] = useState(loadPanelBlur);
   const [popoverHighlight, setPopoverHighlight] =
     useState(loadPopoverHighlight);
   const [wallpaperPath, setWallpaperPath] = useState(loadWallpaperPath);
@@ -3737,8 +3715,6 @@ function useAppearanceSettings(
   const [windowGlassStrength, setWindowGlassStrength] = useState(
     loadWindowGlassStrength,
   );
-  const [windowGlassAreas, setWindowGlassAreas] =
-    useState<WindowGlassAreas>(loadWindowGlassAreas);
   const [uiFont, setUiFont] = useState<UiFontId>(loadUiFont);
   const [uiFontSize, setUiFontSize] = useState(loadUiFontSize);
   const [terminalFont, setTerminalFont] =
@@ -3868,6 +3844,12 @@ function useAppearanceSettings(
     setPopoverSurfaceOpacity(next);
   }, []);
 
+  const onPanelBlur = useCallback((value: number) => {
+    const next = applyPanelBlur(value);
+    savePanelBlur(next);
+    setPanelBlur(next);
+  }, []);
+
   const onPopoverBlur = useCallback((value: number) => {
     const next = applyPopoverBlur(value);
     savePopoverBlur(next);
@@ -3922,23 +3904,6 @@ function useAppearanceSettings(
     saveWindowGlassStrength(next);
     setWindowGlassStrength(next);
   }, []);
-
-  // Fork (L-483): one area's own strength, or null to follow the main slider.
-  const onWindowGlassAreas = useCallback((areas: WindowGlassAreas) => {
-    saveWindowGlassAreas(areas);
-    setWindowGlassAreas(areas);
-    applyWindowGlassAreaTints(loadWindowGlassStrength(), areas);
-  }, []);
-  const onWindowGlassArea = useCallback(
-    (area: WindowGlassArea, value: number | null) => {
-      onWindowGlassAreas({ ...loadWindowGlassAreas(), [area]: value });
-    },
-    [onWindowGlassAreas],
-  );
-  const onWindowGlassPreset = useCallback(
-    (preset: WindowGlassPreset) => onWindowGlassAreas(WINDOW_GLASS_PRESETS[preset]),
-    [onWindowGlassAreas],
-  );
 
   const onChooseWallpaper = useCallback(async () => {
     const pickerRequest = ++wallpaperPickerSequence.current;
@@ -4128,13 +4093,11 @@ function useAppearanceSettings(
     onBodyGlass(BODY_GLASS_DEFAULT);
     onPopoverSurfaceOpacity(POPOVER_SURFACE_OPACITY_DEFAULT);
     onPopoverBlur(POPOVER_BLUR_DEFAULT);
+    onPanelBlur(PANEL_BLUR_DEFAULT);
     onPopoverHighlight(POPOVER_HIGHLIGHT_DEFAULT);
     onWallpaperOpacity(WALLPAPER_OPACITY_DEFAULT);
     void onWallpaperEffect("none");
     onWindowGlassStrength(WINDOW_GLASS_STRENGTH_DEFAULT);
-    onWindowGlassAreas(WINDOW_GLASS_AREAS_FOLLOW);
-    saveGlassPoints(GLASS_POINTS_FOLLOW);
-    saveGlassMode("area");
     onRemoveWallpaper();
     onInsetLayout(INSET_LAYOUT_DEFAULT);
     onInsetGlass(INSET_GLASS_DEFAULT);
@@ -4169,6 +4132,7 @@ function useAppearanceSettings(
     onThemePreference,
     onOpacity,
     onPopoverBlur,
+    onPanelBlur,
     onPopoverHighlight,
     onPopoverSurfaceOpacity,
     onRemoveWallpaper,
@@ -4204,6 +4168,7 @@ function useAppearanceSettings(
     bodyGlass,
     popoverSurfaceOpacity,
     popoverBlur,
+    panelBlur,
     popoverHighlight,
     wallpaperPath,
     wallpaperOpacity,
@@ -4211,7 +4176,6 @@ function useAppearanceSettings(
     wallpaperEffectBusy,
     wallpaperEffectError,
     windowGlassStrength,
-    windowGlassAreas,
     insetGlass,
     insetLayout,
     showExcludedFiles,
@@ -4240,12 +4204,11 @@ function useAppearanceSettings(
     onBodyGlass,
     onPopoverSurfaceOpacity,
     onPopoverBlur,
+    onPanelBlur,
     onPopoverHighlight,
     onWallpaperOpacity,
     onWallpaperEffect,
     onWindowGlassStrength,
-    onWindowGlassArea,
-    onWindowGlassPreset,
     onChooseWallpaper,
     onRemoveWallpaper,
     onInsetLayout,
@@ -4703,13 +4666,20 @@ function AppearancePage({ appearance }: { appearance: AppearanceSettings }) {
             onChange={appearance.onWindowGlassStrength}
           />
         </Row>
-        <GlassByArea
-          strength={appearance.windowGlassStrength}
-          areas={appearance.windowGlassAreas}
-          onArea={appearance.onWindowGlassArea}
-          onPreset={appearance.onWindowGlassPreset}
-          blurs={IS_WINDOWS && Boolean(appearance.wallpaperPath)}
-        />
+        <Row
+          id="panel-blur"
+          label="Panel blur"
+          description="Blurs what is behind side panels: Session overview, Share, tasks, pull requests, issues, builds and Ask. A panel lying over a chat keeps the normal blur."
+        >
+          <Slider
+            label="Panel blur"
+            value={appearance.panelBlur}
+            display={`${appearance.panelBlur}px`}
+            min={PANEL_BLUR_MIN}
+            max={PANEL_BLUR_MAX}
+            onChange={appearance.onPanelBlur}
+          />
+        </Row>
         <Row
           id="menu-surface-tint"
           label="Menu surface tint"
@@ -7372,286 +7342,6 @@ export function Segmented<T extends string>({
   );
 }
 
-
-const GLASS_AREA_ROWS: readonly {
-  area: WindowGlassArea;
-  label: string;
-}[] = [
-  { area: "sidebar", label: "Sidebar" },
-  { area: "main", label: "Main area" },
-  { area: "cards", label: "Cards and panels" },
-];
-
-const GLASS_PRESET_OPTIONS: readonly {
-  id: WindowGlassPreset | "custom";
-  label: string;
-}[] = [
-  { id: "even", label: "Even" },
-  { id: "frosted-sidebar", label: "Frosted sidebar" },
-  { id: "frosted-main", label: "Frosted chat" },
-];
-
-const GLASS_SCREEN_PRESET_OPTIONS: readonly {
-  id: GlassScreenPreset | "custom";
-  label: string;
-}[] = [
-  { id: "even", label: "Even" },
-  { id: "frosted-top", label: "Frosted top" },
-  { id: "frosted-bottom", label: "Frosted bottom" },
-  { id: "frosted-corners", label: "Frosted corners" },
-];
-
-const GLASS_MODE_OPTIONS: readonly { id: GlassMode; label: string }[] = [
-  { id: "area", label: "By area" },
-  { id: "screen", label: "By screen" },
-];
-
-/** Re-reads the glass mode and screen points whenever any glass setting changes. */
-function useGlassScreenSettings(): { mode: GlassMode; points: GlassPoints } {
-  const [value, setValue] = useState(() => ({
-    mode: loadGlassMode(),
-    points: loadGlassPoints(),
-  }));
-  useEffect(
-    () =>
-      subscribeGlassChange(() =>
-        setValue({ mode: loadGlassMode(), points: loadGlassPoints() }),
-      ),
-    [],
-  );
-  return value;
-}
-
-/**
- * Fork (L-483): Glass by area or by screen. Closed, it is one row; open, it
- * shows a By area / By screen switch, one-tap looks, and either a slider per
- * app area or a small screen preview with six points (four corners and the
- * middle of the top and bottom edges). Each area or point follows the main
- * slider until moved, and Reset puts it back in step. Over a custom
- * wallpaper the app shell's glass field blends them smoothly.
- */
-function GlassByArea({
-  strength,
-  areas,
-  onArea,
-  onPreset,
-  blurs,
-}: {
-  strength: number;
-  areas: WindowGlassAreas;
-  onArea: (area: WindowGlassArea, value: number | null) => void;
-  onPreset: (preset: WindowGlassPreset) => void;
-  /** A custom wallpaper: areas and points blur it by their own amount. */
-  blurs: boolean;
-}) {
-  const { mode, points } = useGlassScreenSettings();
-  const areaCustom = GLASS_AREA_ROWS.some(({ area }) => areas[area] != null);
-  const screenCustom = GLASS_POINTS.some((point) => points[point] != null);
-  const custom = mode === "area" ? areaCustom : screenCustom;
-  const [open, setOpen] = useState(custom);
-  const setMode = (next: GlassMode) => {
-    saveGlassMode(next);
-    // Surfaces take their area tints only in By area.
-    applyWindowGlassStrength(loadWindowGlassStrength());
-  };
-  return (
-    <>
-      <Row
-        id="glass-by-area"
-        label="Glass by area"
-        description={
-          (custom
-            ? mode === "area"
-              ? "Some areas have their own glass strength."
-              : "Parts of the screen have their own glass strength."
-            : "Glass strength is even across the window.") +
-          (blurs
-            ? " Each sets its own blur and tint, fading smoothly into the next."
-            : mode === "area"
-              ? " Without a custom wallpaper the blur is Windows' own, so areas change only their tint."
-              : " By screen needs a custom wallpaper.")
-        }
-      >
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls="glass-by-area-panel"
-          onClick={() => setOpen((value) => !value)}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-content/70 hover:bg-content/10 hover:text-content focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          {open ? "Hide" : "Adjust"}
-          <ChevronDown
-            aria-hidden
-            className={`size-3.5 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
-          />
-        </button>
-      </Row>
-      {open ? (
-        <div id="glass-by-area-panel" data-glass-by-area>
-          <Row label="Vary by" description="App areas, or points around the screen's edge.">
-            <SegmentedSwitch
-              ariaLabel="Vary glass by"
-              options={GLASS_MODE_OPTIONS}
-              value={mode}
-              onChange={setMode}
-            />
-          </Row>
-          {mode === "area" ? (
-            <>
-              <Row label="Look" description="Ready-made mixes. Even follows Glass strength everywhere.">
-                <SegmentedSwitch
-                  ariaLabel="Glass look"
-                  options={GLASS_PRESET_OPTIONS}
-                  value={matchWindowGlassPreset(areas) ?? "custom"}
-                  onChange={(id) => {
-                    if (id !== "custom") onPreset(id);
-                  }}
-                />
-              </Row>
-              {GLASS_AREA_ROWS.map(({ area, label }) => {
-                const own = areas[area];
-                const value = own ?? strength;
-                return (
-                  <Row
-                    key={area}
-                    label={label}
-                    description={own == null ? "Follows Glass strength." : "Own strength."}
-                  >
-                    {own != null ? (
-                      <button
-                        type="button"
-                        aria-label={`Reset ${label} to follow Glass strength`}
-                        onClick={() => onArea(area, null)}
-                        className="rounded-md px-2 py-1 text-[12px] text-content/55 hover:bg-content/10 hover:text-content focus-visible:outline-2 focus-visible:outline-accent"
-                      >
-                        Reset
-                      </button>
-                    ) : null}
-                    <Slider
-                      label={`${label} glass strength`}
-                      value={value}
-                      display={`${value}%`}
-                      min={WINDOW_GLASS_STRENGTH_MIN}
-                      max={WINDOW_GLASS_STRENGTH_MAX}
-                      onChange={(next) => onArea(area, next)}
-                    />
-                  </Row>
-                );
-              })}
-            </>
-          ) : (
-            <GlassByScreen strength={strength} points={points} />
-          )}
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-const PREVIEW_COLS = 32;
-const PREVIEW_ROWS = 20;
-
-/** The screen preview: the strength map as shading, six dots, one slider. */
-function GlassByScreen({
-  strength,
-  points,
-}: {
-  strength: number;
-  points: GlassPoints;
-}) {
-  const [selected, setSelected] = useState<GlassPoint>("topLeft");
-  const values = {} as Record<GlassPoint, number>;
-  for (const point of GLASS_POINTS) values[point] = points[point] ?? strength;
-  const key = GLASS_POINTS.map((point) => values[point]).join(",");
-  const shade = useMemo(() => {
-    const field = screenField(values, PREVIEW_COLS, PREVIEW_ROWS);
-    return glassMaskUrl(
-      field.values.map((value) => value / 100),
-      PREVIEW_COLS,
-      PREVIEW_ROWS,
-    );
-    // `key` stands for the six values.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  const setPoint = (point: GlassPoint, value: number | null) =>
-    saveGlassPoints({ ...loadGlassPoints(), [point]: value });
-  const own = points[selected];
-  const label = GLASS_POINT_LABELS[selected];
-  return (
-    <>
-      <Row label="Look" description="Ready-made mixes. Even follows Glass strength everywhere.">
-        <SegmentedSwitch
-          ariaLabel="Glass look by screen"
-          options={GLASS_SCREEN_PRESET_OPTIONS}
-          value={matchGlassScreenPreset(points) ?? "custom"}
-          onChange={(id) => {
-            if (id !== "custom") saveGlassPoints(GLASS_SCREEN_PRESETS[id]);
-          }}
-        />
-      </Row>
-      <Row
-        label={label}
-        description="Pick a point, then set its glass. Points blend smoothly across the window and follow Glass strength until moved."
-      >
-        <div className="flex flex-col items-end gap-2">
-          <div
-            data-glass-preview
-            className="relative h-[120px] w-[192px] overflow-hidden rounded-lg border border-content/10 bg-content/[0.03]"
-          >
-            <div
-              aria-hidden
-              className="absolute inset-0 bg-content/45"
-              style={{ maskImage: shade, WebkitMaskImage: shade, maskSize: "100% 100%", WebkitMaskSize: "100% 100%" }}
-            />
-            {GLASS_POINTS.map((point) => {
-              const [x, y] = GLASS_POINT_POSITIONS[point];
-              const active = point === selected;
-              return (
-                <button
-                  key={point}
-                  type="button"
-                  aria-label={`${GLASS_POINT_LABELS[point]}: ${values[point]}%`}
-                  aria-pressed={active}
-                  onClick={() => setSelected(point)}
-                  className={`absolute grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border text-[9px] tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-                    active
-                      ? "border-accent bg-accent text-white"
-                      : points[point] != null
-                        ? "border-content/40 bg-background-base/80 text-content"
-                        : "border-content/20 bg-background-base/60 text-content/55"
-                  }`}
-                  style={{ left: `calc(${x * 100}% + ${(0.5 - x) * 28}px)`, top: `calc(${y * 100}% + ${(0.5 - y) * 28}px)` }}
-                >
-                  {values[point]}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex items-center gap-2">
-            {own != null ? (
-              <button
-                type="button"
-                aria-label={`Reset ${label} to follow Glass strength`}
-                onClick={() => setPoint(selected, null)}
-                className="rounded-md px-2 py-1 text-[12px] text-content/55 hover:bg-content/10 hover:text-content focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                Reset
-              </button>
-            ) : null}
-            <Slider
-              label={`${label} glass strength`}
-              value={values[selected]}
-              display={`${values[selected]}%`}
-              min={WINDOW_GLASS_STRENGTH_MIN}
-              max={WINDOW_GLASS_STRENGTH_MAX}
-              onChange={(next) => setPoint(selected, next)}
-            />
-          </div>
-        </div>
-      </Row>
-    </>
-  );
-}
 
 function Slider({
   label,

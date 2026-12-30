@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { GlassBackdrop } from "../../../app/shell/GlassBackdrop";
 import { IconButton } from "../../../app/shell/TitleBar";
 import { useDragResize } from "../../../shared/hooks/useDragResize";
 import { PanelLeft } from "../../../shared/ui/icons";
@@ -92,6 +93,9 @@ export function LinkedPanelFrame({
         visible ? "flex" : "hidden"
       } ${opening ? "overflow-hidden" : ""}`}
     >
+      {/* Fork (L-599): still while the sheet slides in over it. Over the chat
+          in a narrow window it keeps the normal blur. */}
+      <GlassBackdrop panel className="panel-backdrop max-[950px]:[--panel-backdrop-blur:24px]" />
       <div
         role="separator"
         aria-label={`Resize linked ${kind} panel`}

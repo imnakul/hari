@@ -663,7 +663,7 @@ export function SharePanel({ overlay = false }: { overlay?: boolean }): JSX.Elem
         {/* Fork (L-564): frosted beside the chats too, like the Session
             overview. Always on: switching the blur on as the close began
             froze the page (L-430). */}
-        <GlassBackdrop />
+        <GlassBackdrop panel={!overlay} />
         <ResizeHandle
           label="Resize Share panel"
           value={width}

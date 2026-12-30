@@ -231,6 +231,7 @@ export function SessionPanelDock(props: DockProps): ReactNode {
       >
         <SessionPanel
           {...props}
+          floating={folded}
           view={
             folded
               ? { ...view, width: Math.min(view.width, Math.max(SESSION_PANEL_MIN_WIDTH, rowWidth - 16)) }
@@ -580,8 +581,14 @@ function SessionPanel({
   recents,
   onNavigate,
   onOpenFile,
+  floating,
   onClose,
-}: DockProps & { view: SessionPanelView; onClose: () => void }): ReactNode {
+}: DockProps & {
+  view: SessionPanelView;
+  /** Over the chat rather than beside it: keeps the normal blur (L-599). */
+  floating: boolean;
+  onClose: () => void;
+}): ReactNode {
   const { data, loaded } = useSessionPanelData(session.id);
   const metadata = useSessionMetadata(session.id);
   const autoOn = useAutoNotes(session.id);
@@ -903,7 +910,7 @@ function SessionPanel({
       style={{ width: view.width }}
       className="relative isolate my-2 mr-2 flex shrink-0 flex-col overflow-hidden rounded-xl border border-content/10 shadow-xl"
     >
-      <GlassBackdrop />
+      <GlassBackdrop panel={!floating} />
       <ResizeHandle
         label="Resize Session overview"
         value={view.width}
