@@ -53,7 +53,60 @@ pub(crate) fn identity(pid: u32) -> Option<String> {
     crate::process_metrics::identity(pid)
 }
 
-#[tauri::command]
+/// Fork (L-603): memory across the whole computer, in bytes. `commit` is what
+/// programs have reserved; running out of it ends programs even while RAM
+/// looks free (error 1455).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SystemMemory {
+    pub free_ram: u64,
+    pub total_ram: u64,
+    pub free_commit: u64,
+    pub commit_limit: u64,
+}
+
+#[cfg(windows)]
+pub(crate) fn system_memory() -> Option<SystemMemory> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: the struct is plain data; its size is set as the API needs.
+    unsafe {
+        let mut status: MEMORYSTATUSEX = std::mem::zeroed();
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        (GlobalMemoryStatusEx(&mut status) != 0).then_some(SystemMemory {
+            free_ram: status.ullAvailPhys,
+            total_ram: status.ullTotalPhys,
+            free_commit: status.ullAvailPageFile,
+            commit_limit: status.ullTotalPageFile,
+        })
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn system_memory() -> Option<SystemMemory> {
+    None
+}
+
+/// macOS's levels, so the page reads one scale: 1 fine, 2 short, 4 critical.
+/// Once short, it takes clearly more free memory to be fine again, so the
+/// signal can't flicker around one value.
+#[cfg(any(windows, test))]
+fn memory_level(memory: SystemMemory, was_short: bool) -> u32 {
+    let below = |free: u64, total: u64, percent: u64| {
+        u128::from(free) * 100 < u128::from(total) * u128::from(percent)
+    };
+    let (commit, ram) = if was_short { (15, 8) } else { (10, 5) };
+    if below(memory.free_commit, memory.commit_limit, 5) {
+        4
+    } else if below(memory.free_commit, memory.commit_limit, commit)
+        || below(memory.free_ram, memory.total_ram, ram)
+    {
+        2
+    } else {
+        1
+    }
+}
+
+/// Off the window's thread: it is asked every few seconds.
+#[tauri::command(async)]
 pub fn resource_usage() -> ResourceUsage {
     #[cfg(target_os = "macos")]
     unsafe {
@@ -98,7 +151,20 @@ pub fn resource_usage() -> ResourceUsage {
             memory_pressure: ok.then_some(pressure),
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static SHORT: AtomicBool = AtomicBool::new(false);
+        let level = system_memory().map(|now| memory_level(now, SHORT.load(Ordering::Relaxed)));
+        if let Some(level) = level {
+            SHORT.store(level >= 2, Ordering::Relaxed);
+        }
+        ResourceUsage {
+            cpu_percent: None,
+            memory_pressure: level,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     ResourceUsage {
         cpu_percent: None,
         memory_pressure: None,
@@ -319,6 +385,38 @@ fn stop_tool(pid: u32, stamp: &str, roots: &[ProcessRoot]) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn memory(free_ram: u64, free_commit: u64) -> SystemMemory {
+        SystemMemory {
+            free_ram,
+            total_ram: 100,
+            free_commit,
+            commit_limit: 100,
+        }
+    }
+
+    #[test]
+    fn memory_runs_short_on_either_measure_and_recovers_with_room_to_spare() {
+        assert_eq!(memory_level(memory(30, 30), false), 1);
+        assert_eq!(memory_level(memory(30, 9), false), 2);
+        assert_eq!(memory_level(memory(4, 30), false), 2);
+        assert_eq!(memory_level(memory(30, 4), false), 4);
+        // Between the two lines it stays as it was.
+        assert_eq!(memory_level(memory(30, 12), false), 1);
+        assert_eq!(memory_level(memory(30, 12), true), 2);
+        assert_eq!(memory_level(memory(7, 30), true), 2);
+        assert_eq!(memory_level(memory(8, 15), true), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reports_its_memory() {
+        let now = system_memory().unwrap();
+        assert!(now.total_ram > 0 && now.free_ram <= now.total_ram);
+        assert!(now.commit_limit >= now.free_commit);
+        assert!(resource_usage().memory_pressure.is_some());
+    }
+
     #[test]
     fn ancestry_never_includes_unrelated_or_ancestor_processes() {
         let rows = [

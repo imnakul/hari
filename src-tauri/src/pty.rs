@@ -321,8 +321,19 @@ pub(crate) fn stop_program(host: &PtyHost, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Fork (L-601): on the blocking pool, like `pty_spawn`. A shell that stops
+/// reading blocks this write, and a plain sync command would hold the window's
+/// thread with it. Pool tasks can overtake each other, so the page sends the
+/// next input only once the last one is written (`writePty` in pty.ts).
 #[tauri::command]
-pub fn pty_write(host: State<PtyHost>, id: String, data: String) -> Result<(), String> {
+pub async fn pty_write(app: AppHandle, id: String, data: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || write_input(app.state(), id, data))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Writes in the caller's order; returns once the terminal has taken it.
+pub(crate) fn write_input(host: State<PtyHost>, id: String, data: String) -> Result<(), String> {
     let live = host
         .get(&id)
         .ok_or_else(|| "Terminal is not running".to_string())?;
@@ -334,10 +345,17 @@ pub fn pty_write(host: State<PtyHost>, id: String, data: String) -> Result<(), S
         .map_err(|e| format!("Failed to write to terminal: {e}"))
 }
 
+/// Fork (L-601): on the blocking pool; the page sends one size at a time.
 #[tauri::command]
-pub fn pty_resize(host: State<PtyHost>, id: String, cols: u16, rows: u16) -> Result<(), String> {
+pub async fn pty_resize(app: AppHandle, id: String, cols: u16, rows: u16) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || resize_terminal(app.state(), &id, cols, rows))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn resize_terminal(host: State<PtyHost>, id: &str, cols: u16, rows: u16) -> Result<(), String> {
     let live = host
-        .get(&id)
+        .get(id)
         .ok_or_else(|| "Terminal is not running".to_string())?;
     #[cfg(unix)]
     {
@@ -391,17 +409,21 @@ pub fn pty_status(host: State<'_, PtyHost>, id: String) -> Result<PtyStatus, Str
 /// finds nothing), so this reports the exit itself. A view that is closing
 /// has already dropped its handlers; one that stays open, such as a tab whose
 /// shell the process monitor stopped, shows the exit and offers Restart.
+/// Fork (L-601): on the blocking pool, since it waits for `taskkill` twice.
 #[tauri::command]
-pub fn pty_kill(app: AppHandle, host: State<PtyHost>, id: String) -> Result<(), String> {
-    if let Some(live) = host.remove(&id) {
-        #[cfg(windows)]
-        windows_pty_teardown(&live);
-        terminate(live.pid);
-        #[cfg(unix)]
-        close_fd(live.master_fd);
-        let _ = app.emit(EXIT_EVENT, PtyExit { id, code: None });
-    }
-    Ok(())
+pub async fn pty_kill(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(live) = app.state::<PtyHost>().remove(&id) {
+            #[cfg(windows)]
+            windows_pty_teardown(&live);
+            terminate(live.pid);
+            #[cfg(unix)]
+            close_fd(live.master_fd);
+            let _ = app.emit(EXIT_EVENT, PtyExit { id, code: None });
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Off the main thread: `kill_all` waits for the shells to die before it
@@ -682,6 +704,30 @@ mod windows_pty_tests {
     /// shell resolves. Mirrors the manual `pwsh echo` verification.
     #[test]
     fn conpty_spawns_shell_and_echoes() {
+        // `\r` submits the line in both cmd and PowerShell.
+        shell_prints("echo hari-pty-probe-42\r", "hari-pty-probe-42");
+    }
+
+    /// Fork (L-600): the Run button types its command before PowerShell is
+    /// ready to read. Same text as `powerShellInput` in runCommand.ts builds;
+    /// the marker is only ever whole in what the script prints.
+    #[test]
+    fn powershell_runs_a_script_typed_before_it_is_ready() {
+        if !resolve_windows_shell().is_some_and(|(shell, _)| {
+            let shell = shell.to_lowercase();
+            shell.contains("pwsh") || shell.contains("powershell")
+        }) {
+            eprintln!("skipping: PowerShell not found");
+            return;
+        }
+        shell_prints(
+            ". {\rif ($false) { 'no' }\relse {\r    $word = 'typed'\r    \"hari-$word-ahead\"\r}\r}\r",
+            "hari-typed-ahead",
+        );
+    }
+
+    /// Types `input` into a fresh shell at once and waits for `marker`.
+    fn shell_prints(input: &str, marker: &str) {
         use portable_pty::{native_pty_system, CommandBuilder, PtySize};
         use std::io::Read;
         use std::sync::mpsc;
@@ -710,11 +756,10 @@ mod windows_pty_tests {
             .write_all(CONPTY_DSR_REPLY)
             .and_then(|_| writer.flush())
             .expect("DSR reply");
-        // `\r` submits the line in both cmd and PowerShell.
         writer
-            .write_all(b"echo hari-pty-probe-42\r")
+            .write_all(input.as_bytes())
             .and_then(|_| writer.flush())
-            .expect("write echo");
+            .expect("write input");
 
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -742,7 +787,7 @@ mod windows_pty_tests {
             match rx.recv_timeout(Duration::from_millis(500)) {
                 Ok(chunk) => {
                     output = String::from_utf8_lossy(&chunk).into_owned();
-                    if output.contains("hari-pty-probe-42") {
+                    if output.contains(marker) {
                         found = true;
                         break;
                     }
@@ -755,7 +800,7 @@ mod windows_pty_tests {
         assert!(
             found,
             "no echo marker in PTY output (shell: {shell}): {}",
-            output.chars().take(500).collect::<String>()
+            output.chars().take(2000).collect::<String>()
         );
     }
 }

@@ -67,6 +67,7 @@ import { InboxMedia } from "../../inbox/ui/InboxMedia";
 import { ImageLightbox } from "../../../shared/ui/ImageLightbox";
 import { loadProjectImagePreviewUrl } from "../model/attachments";
 import { MarkdownTable, MarkdownTableContext } from "./MarkdownTable";
+import { isRunnableCode } from "../../terminal/model/runCommand";
 import { MarkdownQuote } from "./MarkdownQuote";
 import { BlockActions, useBlockActionCount } from "./BlockActions";
 import type { SessionBlockKind } from "../model/sessionPanel";
@@ -466,6 +467,7 @@ function MarkdownCode({
   // Before the inline/mermaid returns so hook order never changes.
   const wrap = useCodeWrap();
   const actions = useBlockActionCount(true);
+  const { onRunCommand } = useContext(MarkdownTableContext);
   const block = Object.prototype.hasOwnProperty.call(props, "data-block");
   if (!block) {
     const text = textContent(children);
@@ -560,11 +562,13 @@ function MarkdownCode({
     fence.language.toLowerCase(),
   );
 
+  const runnable = !!onRunCommand && isRunnableCode(fence.language);
+
   const shell = (
     <div
       className="markdown-code-shell"
       dir="ltr"
-      style={codeActionsWidth(actions)}
+      style={codeActionsWidth(actions + (runnable ? 1 : 0))}
     >
       {iconName ? (
         <span className="markdown-code-icon" aria-hidden="true">
@@ -576,7 +580,12 @@ function MarkdownCode({
       ) : isPlaintextFallback ? (
         <span className="markdown-code-fallback-label">{fence.language}</span>
       ) : null}
-      <CodeActions code={code} bookmarkKind="code" disabled={incomplete} />
+      <CodeActions
+        code={code}
+        bookmarkKind="code"
+        disabled={incomplete}
+        runnable={runnable}
+      />
       <HighlightedCodeBlock
         code={code}
         isIncomplete={incomplete}
@@ -603,11 +612,13 @@ function CodeActions({
   label = "code",
   disabled = false,
   bookmarkKind,
+  runnable,
 }: {
   code: string;
   label?: string;
   disabled?: boolean;
   bookmarkKind?: SessionBlockKind;
+  runnable?: boolean;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
   return (
@@ -615,6 +626,7 @@ function CodeActions({
       <BlockActions
         label={label}
         bookmarkKind={bookmarkKind}
+        runnable={runnable}
         anchor={anchor}
         disabled={disabled}
         content={() => ({ text: code.replace(/\r?\n$/, "") })}
@@ -1146,6 +1158,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
       onSaveNote: onSaveNote ?? inheritedTableActions.onSaveNote,
       onAddToTask: inheritedTableActions.onAddToTask,
       onBookmarkBlock: inheritedTableActions.onBookmarkBlock,
+      onRunCommand: inheritedTableActions.onRunCommand,
       streaming:
         !!streaming || !!inheritedTableActions.streaming || paced.revealing,
     }),
@@ -1154,6 +1167,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
       inheritedTableActions.onSaveNote,
       inheritedTableActions.onAddToTask,
       inheritedTableActions.onBookmarkBlock,
+      inheritedTableActions.onRunCommand,
       inheritedTableActions.streaming,
       streaming,
       paced.revealing,

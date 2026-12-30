@@ -7,6 +7,8 @@ import {
   resetTerminalLifecycle,
   retryTerminalStart,
   startTerminal,
+  startTerminalWithInput,
+  takeTerminalInput,
   terminalSpawnError,
 } from "./terminalLifecycle";
 
@@ -79,6 +81,16 @@ describe("terminalLifecycle", () => {
     expect(retry).toHaveBeenCalledTimes(1);
     expect(terminalSpawnError("a")).toBeNull();
     expect(hasTerminalSpawned("a")).toBe(true);
+  });
+
+  it("hands over a new terminal's first input once, and none after it closed (L-600)", () => {
+    startTerminalWithInput("a", "npm test\r");
+    startTerminalWithInput("b", "npm start\r");
+    expect(isTerminalStarted("a")).toBe(true);
+    expect(takeTerminalInput("a")).toBe("npm test\r");
+    expect(takeTerminalInput("a")).toBeUndefined();
+    forgetTerminal("b");
+    expect(takeTerminalInput("b")).toBeUndefined();
   });
 
   it("leaves nothing live when forgotten during a pending startup", async () => {

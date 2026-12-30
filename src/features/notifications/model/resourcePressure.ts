@@ -46,3 +46,25 @@ export function samplePressure(
     reasons: previous.active && reasons.length ? reasons : previous.reasons,
   };
 }
+
+/** The system's own "running short" level, the same one the notice uses. */
+export function lowMemory(sample: Pick<ResourceSample, "memoryPressure">): boolean {
+  return (sample.memoryPressure ?? 0) >= 2;
+}
+
+/**
+ * Fork (L-603): one on/off signal fed by the Process Monitor and by the memory
+ * check. It stays on while either says so, so one recovering (or being
+ * switched off) can't cancel the other.
+ */
+export function pressureSources(apply: (active: boolean) => void): {
+  monitor: (active: boolean) => void;
+  memory: (active: boolean) => void;
+} {
+  const on = { monitor: false, memory: false };
+  const from = (source: keyof typeof on) => (active: boolean) => {
+    on[source] = active;
+    apply(on.monitor || on.memory);
+  };
+  return { monitor: from("monitor"), memory: from("memory") };
+}

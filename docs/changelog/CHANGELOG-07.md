@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-30 12:00 IST — Run button on PowerShell blocks; freezes: less, and recorded (L-600 to L-604)
+- Type: feature + fix
+- Why: a command in a reply had to be copied into a terminal by hand. The 30 Dec freeze review found terminal calls on the window's thread, no record of a freeze, no low-memory signal on Windows, and phone change lists that ran past 25 s.
+- What: PowerShell blocks have a play button that opens a new terminal in the chat's folder and runs the block, several lines as one script. Typing, resizing and closing a terminal no longer hold the window. `freezes.log` in the app data folder notes when the window or a page stops answering and when it is back. Hari trims hidden chats when Windows runs low on memory, with the Process Monitor off too. The phone's project changes answer within 12 s, listing files it could not read in time without their lines. New project terminals start at once: the started one and the one shown had different ids.
+- Files: [runCommand.ts](src/features/terminal/model/runCommand.ts), [BlockActions.tsx](src/features/sessions/ui/BlockActions.tsx), [AgentMarkdown.tsx](src/features/sessions/ui/AgentMarkdown.tsx), [App.tsx](src/app/App.tsx), [pty.ts](src/platform/tauri/pty.ts), [pty.rs](src-tauri/src/pty.rs), [freeze_recorder.rs](src-tauri/src/freeze_recorder.rs), [resources.rs](src-tauri/src/resources.rs), [useMemoryPressure.ts](src/features/notifications/hooks/useMemoryPressure.ts), [mobileWorkspace.ts](src/features/mobile/model/mobileWorkspace.ts)
+- Verified: tsc ✅ vitest 9579 ✅ (iconCatalog and FileEditorCrlfGit hit their 5 s limit in the full run; both pass alone) cargo fmt ✅ cargo test 1220 passed, 14 failed: tests that follow folder links (Skills, Codex Sakha store), which Windows blocks in the agent session they ran in (error 448); rerun from a normal terminal | manual: see the checklist in [run-button-and-freezes.md](docs/specs/run-button-and-freezes.md)
+- Commit: this commit; hari-landing f579, f580
+
 ## 2026-12-30 10:25 IST — Auto follows new pull requests and builds (L-589)
 - Type: feature
 - Why: only what a chat's own commands opened was followed by itself; everything else had to be picked under Follow.

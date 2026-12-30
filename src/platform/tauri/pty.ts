@@ -176,16 +176,93 @@ export async function spawnPty(
   await invoke("pty_spawn", { id, cwd, cols, rows });
 }
 
-export async function writePty(id: string, data: string): Promise<void> {
-  await invoke("pty_write", { id, data });
+type Lane<T> = {
+  /** The call the terminal has not finished yet. */
+  sending: Promise<void>;
+  /** What came in meanwhile, sent as one call after it. */
+  waiting?: { value: T; sent: Promise<void> };
+  dropped: boolean;
+};
+
+/**
+ * Fork (L-601): one call at a time per terminal. The backend works these off
+ * the window's thread, where two calls could overtake each other, so whatever
+ * arrives while one is under way is merged and sent when it ends.
+ */
+function onePerTerminal<T>(
+  send: (id: string, value: T) => Promise<unknown>,
+  merge: (waiting: T, added: T) => T,
+) {
+  const lanes = new Map<string, Lane<T>>();
+  const start = (id: string, lane: Lane<T>, value: T): Promise<void> => {
+    lane.waiting = undefined;
+    lane.sending = send(id, value)
+      .then(() => undefined)
+      .finally(() => {
+        if (!lane.waiting && lanes.get(id) === lane) lanes.delete(id);
+      });
+    return lane.sending;
+  };
+  return {
+    push(id: string, value: T): Promise<void> {
+      const lane = lanes.get(id);
+      if (!lane) {
+        const fresh: Lane<T> = { sending: Promise.resolve(), dropped: false };
+        lanes.set(id, fresh);
+        return start(id, fresh, value);
+      }
+      if (lane.waiting) {
+        lane.waiting.value = merge(lane.waiting.value, value);
+        return lane.waiting.sent;
+      }
+      const next = () => {
+        if (lane.dropped || !lane.waiting)
+          throw new Error("Terminal is not running");
+        return start(id, lane, lane.waiting.value);
+      };
+      // A failed call must not lose what was typed after it.
+      const sent = lane.sending.then(next, next);
+      lane.waiting = { value, sent };
+      return sent;
+    },
+    /** Forgets what is waiting, so it cannot reach a new shell with this id. */
+    drop(id: string): void {
+      const lane = lanes.get(id);
+      if (!lane) return;
+      lane.dropped = true;
+      lanes.delete(id);
+    },
+    dropAll(): void {
+      for (const id of [...lanes.keys()]) this.drop(id);
+    },
+  };
 }
 
-export async function resizePty(
+const input = onePerTerminal<string>(
+  (id, data) => invoke("pty_write", { id, data }),
+  (waiting, added) => waiting + added,
+);
+const size = onePerTerminal<{ cols: number; rows: number }>(
+  (id, { cols, rows }) => invoke("pty_resize", { id, cols, rows }),
+  (_waiting, added) => added,
+);
+
+/** Resolves once the terminal has taken `data`. Order is kept per terminal. */
+export function writePty(id: string, data: string): Promise<void> {
+  return input.push(id, data);
+}
+
+export function resizePty(
   id: string,
   cols: number,
   rows: number,
 ): Promise<void> {
-  await invoke("pty_resize", { id, cols, rows });
+  return size.push(id, { cols, rows });
+}
+
+function dropPending(id: string): void {
+  input.drop(id);
+  size.drop(id);
 }
 
 export async function getPtyStatus(
@@ -200,6 +277,7 @@ export async function killPty(id: string): Promise<void> {
   openedPtys.delete(id);
   bytesSeen.delete(id);
   clearBuffered(id);
+  dropPending(id);
   await invoke("pty_kill", { id }).catch(() => undefined);
 }
 
@@ -210,6 +288,7 @@ export async function killPty(id: string): Promise<void> {
  * silently dropping input.
  */
 export async function stopPty(id: string): Promise<void> {
+  dropPending(id);
   await invoke("pty_kill", { id });
 }
 
@@ -221,6 +300,8 @@ export async function killAllPtys(): Promise<void> {
   dataBuffer.clear();
   dataBufferStarts.clear();
   dataBufferBytes.clear();
+  input.dropAll();
+  size.dropAll();
   await invoke("pty_kill_all").catch(() => undefined);
 }
 

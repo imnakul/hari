@@ -448,6 +448,9 @@ import {
   terminalTabLabel,
   type TerminalMetaPatch,
 } from "../features/terminal/model/terminalTab";
+import { powerShellInput } from "../features/terminal/model/runCommand";
+import { useMemoryPressure } from "../features/notifications/hooks/useMemoryPressure";
+import { pressureSources } from "../features/notifications/model/resourcePressure";
 import {
   applyHarnessEvent,
   applyHarnessEvents,
@@ -1248,6 +1251,7 @@ import { QueueDurabilityScheduler } from "../features/sessions/model/queueDurabi
 import {
   forgetTerminal,
   startTerminal,
+  startTerminalWithInput,
 } from "../features/sessions/model/terminalLifecycle";
 import { latestTurnNeedsHarnessLogin } from "../integrations/harness/core/authSupport";
 import { refreshHarnessCatalogs } from "../integrations/harness/core/registry";
@@ -2592,6 +2596,10 @@ function Workspace({
   const openingSessionIds = useRef(new Set<string>());
   const activeSessionPrefetch = useRef<Promise<Session | null> | null>(null);
   const [transcriptPool] = useState(() => new TranscriptPool());
+  const [pressure] = useState(() =>
+    pressureSources(transcriptPool.setResourcePressure),
+  );
+  useMemoryPressure(pressure.memory);
   // Visible output advances per frame; hidden streams keep their own cadence.
   const [harnessEvents] = useState<HarnessEventQueue>(
     () =>
@@ -4282,28 +4290,25 @@ function Workspace({
   }, []);
 
   const openProjectTerminal = useCallback(
-    (cwd: string) => {
+    (cwd: string, input?: string) => {
       const workdir = cwd || projectCwdRef.current;
       const projectPath = projectCwdRef.current;
       if (!looksLikeProject(projectPath)) return false;
-      // A created terminal is an explicit start: only this new id starts.
-      const existing = findProjectTerminal(
+      if (!isLocalProject(projectPath)) return false;
+      const dock = findProjectTerminal(
         projectTerminalsRef.current,
         projectPath,
       );
       const file = newTerminalFile(
         workdir,
-        existing ? nextDockTerminalTitle(existing, workdir) : undefined,
+        dock ? nextDockTerminalTitle(dock, workdir) : undefined,
+        projectPath,
       );
-      startTerminal(file.id);
-      if (!isLocalProject(projectPath)) return false;
+      // A created terminal is an explicit start: only this new id starts.
+      if (input) startTerminalWithInput(file.id, input);
+      else startTerminal(file.id);
       setProjectTerminals((prev) => {
         const existing = findProjectTerminal(prev, projectPath);
-        const file = newTerminalFile(
-          workdir,
-          existing ? nextDockTerminalTitle(existing, workdir) : undefined,
-          projectPath,
-        );
         if (!existing) {
           return [
             ...prev,
@@ -4461,6 +4466,25 @@ function Workspace({
       openProjectTerminal(sessionWorkCwd(session));
     },
     [leaveCoveringSakha, onToggleProjectTerminal, openProjectTerminal],
+  );
+
+  /**
+   * Fork (L-600): Run on a reply's PowerShell block. Always a new terminal, so
+   * the command can't land in a program already running in an open one.
+   */
+  const onRunChatCommand = useCallback(
+    (sessionId: string, code: string) => {
+      const session = sessionsRef.current.find(
+        (entry) => entry.id === sessionId,
+      );
+      const input = powerShellInput(code);
+      if (!session || !input) return;
+      leaveCoveringSakha();
+      const cwd = newTerminalCwd({ session, fallback: projectCwdRef.current });
+      if (!openProjectTerminal(cwd, input))
+        throw new Error("Open a project on this computer first.");
+    },
+    [leaveCoveringSakha, openProjectTerminal],
   );
 
   const onHideProjectTerminal = useCallback(() => {
@@ -18514,6 +18538,7 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
 
   const sessionPaneProps = {
     onToggleChatTerminal,
+    onRunChatCommand,
     terminalOpenProject:
       !sakhaCovers && currentProjectDock?.open ? projectCwd : undefined,
     workspaceSwitchingSessionId: workspaceNavigation.pending
@@ -19290,7 +19315,7 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
         processMetadata={sidebarHistory}
         onStopProcess={onStop}
         onShowTerminal={!sakhaCovers && isLocalProject(projectCwd) ? onShowProjectTerminal : undefined}
-        onPressureChange={transcriptPool.setResourcePressure}
+        onPressureChange={pressure.monitor}
         providers={usageProviders}
         session={usageSession}
         project={usageSource?.cwd ?? projectCwd}

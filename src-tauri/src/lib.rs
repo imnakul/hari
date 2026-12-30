@@ -33,6 +33,7 @@ mod devin_config;
 mod devin_usage;
 mod external_editor;
 mod follow;
+mod freeze_recorder;
 mod fs;
 mod git_admission;
 mod gitlab;
@@ -510,6 +511,8 @@ pub fn run() {
             scheduled_prompts::init(app.handle());
             checkpoint::init(app.handle())?;
             activity::init(app.handle());
+            // Fork (L-602): notes in freezes.log when the app stops answering.
+            freeze_recorder::init(app.handle());
             menu::install(app.handle())?;
             #[cfg(target_os = "windows")]
             tray::install(app.handle())?;

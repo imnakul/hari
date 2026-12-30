@@ -1312,7 +1312,7 @@ fn write_paste(
     let pty_host = app.state::<crate::pty::PtyHost>();
     let id = pty_id(session_id);
     let baseline = pty_host.paste_output(&id)?.0;
-    crate::pty::pty_write(app.state(), id.clone(), payload.into())?;
+    crate::pty::write_input(app.state(), id.clone(), payload.into())?;
     crate::interactive_delivery::wait_for_paste(payload.len(), baseline, || {
         let state = live.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.phase != "sending" || state.terminal_owner || !live.running.load(Ordering::Acquire)
@@ -1390,7 +1390,7 @@ pub fn claude_interactive_submit(
         return Ok(None);
     };
     if action != "repaste" {
-        return crate::pty::pty_write(app.state(), pty_id(&session_id), data).map(|()| None);
+        return crate::pty::write_input(app.state(), pty_id(&session_id), data).map(|()| None);
     }
     let result = write_paste(&app, &live, &session_id, &data).map(Some);
     let mut state = live.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1467,7 +1467,7 @@ pub fn claude_interactive_terminal(
         state.activity = Some(Instant::now());
         state.terminal_owner = true;
         drop(state);
-        crate::pty::pty_write(app.state(), pty_id(&session_id), data)
+        crate::pty::write_input(app.state(), pty_id(&session_id), data)
     } else {
         hand_back_to_chat(&mut state)
     }

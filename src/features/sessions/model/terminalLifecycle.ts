@@ -28,6 +28,8 @@ const generations = new Map<string, number>();
 const failed = new Map<string, string>();
 /** Exit state survives a view remount for the current app session. */
 const exited = new Map<string, number | null>();
+/** Fork (L-600): input typed into a terminal's shell once, when it starts. */
+const firstInput = new Map<string, string>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -53,6 +55,20 @@ export function startTerminal(id: string): void {
   if (wanted.has(id)) return;
   wanted.add(id);
   emit();
+}
+
+/** Start this new terminal and type `input` into its shell once it runs. */
+export function startTerminalWithInput(id: string, input: string): void {
+  if (!id) return;
+  firstInput.set(id, input);
+  startTerminal(id);
+}
+
+/** Hands over the first input once; a Restart gets a plain shell. */
+export function takeTerminalInput(id: string): string | undefined {
+  const input = firstInput.get(id);
+  firstInput.delete(id);
+  return input;
 }
 
 /** True once the user has started this terminal (including while pending). */
@@ -159,6 +175,7 @@ export function retryTerminalStart(id: string, spawn: SpawnFn): Promise<void> {
 export function forgetTerminal(id: string): void {
   if (!id) return;
   generations.set(id, (generations.get(id) ?? 0) + 1);
+  firstInput.delete(id);
   let changed = false;
   if (wanted.delete(id)) changed = true;
   if (live.delete(id)) changed = true;
@@ -175,5 +192,6 @@ export function resetTerminalLifecycle(): void {
   generations.clear();
   failed.clear();
   exited.clear();
+  firstInput.clear();
   version = 0;
 }

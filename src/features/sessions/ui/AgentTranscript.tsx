@@ -329,6 +329,8 @@ type Props = {
     content: string,
     blockId?: string,
   ) => void | Promise<void>;
+  /** Runs a PowerShell block of a reply in a new terminal (L-600). */
+  onRunCommand?: (code: string) => void;
   /** Block ids that carry a bookmark, so the turn's button shows as set. */
   bookmarkedBlockIds?: ReadonlySet<string>;
   /** Fork (L-584): sends the latest message again after it failed. */
@@ -417,6 +419,7 @@ function AgentTranscriptComponent({
   onBookmarkTurn,
   onBookmarkQuote,
   onBookmarkBlock,
+  onRunCommand,
   bookmarkedBlockIds,
   onResendTurn,
   onEditLastTurn,
@@ -1270,8 +1273,13 @@ function AgentTranscriptComponent({
   );
 
   const tableActions = useMemo(
-    () => ({ onSaveNote, onAddToTask: onSaveSelectionTask, onBookmarkBlock }),
-    [onSaveNote, onSaveSelectionTask, onBookmarkBlock],
+    () => ({
+      onSaveNote,
+      onAddToTask: onSaveSelectionTask,
+      onBookmarkBlock,
+      onRunCommand,
+    }),
+    [onSaveNote, onSaveSelectionTask, onBookmarkBlock, onRunCommand],
   );
   return (
     <SessionManagerCaptureContext.Provider value={onAddToSessionManager}>

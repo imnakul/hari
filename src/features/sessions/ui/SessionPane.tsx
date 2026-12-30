@@ -245,6 +245,8 @@ export type SessionPaneProps = {
    * terminal of this chat's project.
    */
   onToggleChatTerminal?: (sessionId: string) => void;
+  /** Fork (L-600): runs a reply's PowerShell block in a new terminal. */
+  onRunChatCommand?: (sessionId: string, code: string) => void;
   /** The project whose terminal is showing, if any. */
   terminalOpenProject?: string;
   recents: RecentProject[];
@@ -515,6 +517,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   openSakhaSessionId,
   sakhaComposerUsage = true,
   onToggleChatTerminal,
+  onRunChatCommand,
   terminalOpenProject,
   onOpenPlan,
   onBuildPlan,
@@ -754,6 +757,13 @@ const LocalSessionPane = memo(function LocalSessionPane({
       saveSessionPanelView({ open: true, tab: "bookmarks" });
     },
     [session.id],
+  );
+  const runCommand = useMemo(
+    () =>
+      onRunChatCommand && isLocalProject(session.cwd)
+        ? (code: string) => onRunChatCommand(session.id, code)
+        : undefined,
+    [onRunChatCommand, session.cwd, session.id],
   );
   const bookmarkQuote = useCallback(
     async (quote: string, blockId?: string) => {
@@ -1678,6 +1688,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
                     onBookmarkTurn={panelEnabled ? bookmarkTurn : undefined}
                     onBookmarkQuote={panelEnabled ? bookmarkQuote : undefined}
                     onBookmarkBlock={panelEnabled ? bookmarkBlock : undefined}
+                    onRunCommand={runCommand}
                     bookmarkedBlockIds={panelEnabled ? bookmarkedBlockIds : undefined}
                     onBranch={onBranch ? branchTurn : undefined}
                     onSaveSelectionTask={saveSelectionTask}

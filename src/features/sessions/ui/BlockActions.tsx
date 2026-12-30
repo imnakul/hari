@@ -13,20 +13,21 @@ import {
   FilePlusCorner,
   MessageMultiple,
   Bookmark,
+  Play,
 } from "../../../shared/ui/icons";
 import { copyFormattedText, copyText } from "../../../platform/tauri/clipboard";
 import { SessionManagerCaptureContext } from "../../session-board/ui/SessionManagerCapture";
 import { MarkdownTableContext } from "./markdownBlockContext";
 import type { SessionBlockKind } from "../model/sessionPanel";
 
-type Action = "task" | "note" | "draft" | "copy" | "bookmark";
+type Action = "run" | "task" | "note" | "draft" | "copy" | "bookmark";
 
 export type BlockContent = { text: string; html?: string };
 
 /**
  * One row of actions shared by every block in an agent reply: code, tables,
  * quotes, diagrams and images (fork, L-197). Same order, size and colour
- * everywhere: Add Task, Add to notes, Add Draft to Sessions (when the
+ * everywhere: Run (PowerShell code only), Add Task, Add to notes, Add Draft to Sessions (when the
  * workspace offers it), Copy.
  */
 export function BlockActions({
@@ -36,6 +37,7 @@ export function BlockActions({
   disabled = false,
   className,
   bookmarkKind,
+  runnable = false,
 }: {
   /** What the block is, for labels: "code", "table", "quote", "diagram", "image". */
   label: string;
@@ -47,8 +49,10 @@ export function BlockActions({
   className?: string;
   /** Adds a Bookmark button that saves this block to the Session overview (L-442). */
   bookmarkKind?: SessionBlockKind;
+  /** Adds a Run button where the workspace can run the code (L-600). */
+  runnable?: boolean;
 }) {
-  const { onSaveNote, onAddToTask, onBookmarkBlock, streaming } = useContext(MarkdownTableContext);
+  const { onSaveNote, onAddToTask, onBookmarkBlock, onRunCommand, streaming } = useContext(MarkdownTableContext);
   const canBookmark = bookmarkKind !== undefined && onBookmarkBlock !== undefined;
   const compose = useContext(SessionManagerCaptureContext);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -58,6 +62,7 @@ export function BlockActions({
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const done: Record<Action, string> = {
+    run: "Sent to a new terminal",
     task: `Task added from ${label}`,
     note: `${capitalize(label)} saved to Notes`,
     draft: `${capitalize(label)} added as a draft`,
@@ -73,7 +78,8 @@ export function BlockActions({
     setComplete(null);
     setError(null);
     try {
-      if (action === "copy") {
+      if (action === "run") onRunCommand?.(value.text);
+      else if (action === "copy") {
         if (value.html) await copyFormattedText(value.text, value.html);
         else await copyText(value.text);
       } else if (action === "note") await onSaveNote?.(value.text);
@@ -103,15 +109,17 @@ export function BlockActions({
     } catch (failure) {
       setError(
         `Could not ${
-          action === "copy"
-            ? `copy ${label}`
-            : action === "note"
-              ? `save ${label} to Notes`
-              : action === "draft"
-                ? `add ${label} as a draft`
-                : action === "bookmark"
-                  ? `bookmark ${label}`
-                  : `add a task from ${label}`
+          action === "run"
+            ? `run ${label}`
+            : action === "copy"
+              ? `copy ${label}`
+              : action === "note"
+                ? `save ${label} to Notes`
+                : action === "draft"
+                  ? `add ${label} as a draft`
+                  : action === "bookmark"
+                    ? `bookmark ${label}`
+                    : `add a task from ${label}`
         }. ${failure instanceof Error ? failure.message : String(failure)}`,
       );
     } finally {
@@ -133,6 +141,17 @@ export function BlockActions({
       data-block-actions=""
       className={`flex items-center gap-0.5 not-italic select-none ${className ?? ""}`}
     >
+      {runnable && onRunCommand ? (
+        <BlockActionButton
+          label={"Run in PowerShell"}
+          title={title("Run in PowerShell", "run")}
+          done={complete === "run"}
+          disabled={off}
+          onClick={() => void run("run")}
+        >
+          <Play aria-hidden className="size-3.5" strokeWidth={1.75} />
+        </BlockActionButton>
+      ) : null}
       {onAddToTask ? (
         <BlockActionButton
           label={"Add Task"}

@@ -12,5 +12,7 @@ export const MarkdownTableContext = createContext<{
     content: string,
     blockId?: string,
   ) => void | Promise<void>;
+  /** Runs a PowerShell block in a new terminal (fork, L-600). */
+  onRunCommand?: (code: string) => void;
   streaming?: boolean;
 }>({});

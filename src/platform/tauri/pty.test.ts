@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   killPty,
+  resizePty,
   markUnsupportedNotified,
   PTY_SUPPORTED,
   PTY_UNSUPPORTED_MESSAGE,
   stopPty,
   subscribePty,
   trimReplay,
+  writePty,
 } from "./pty";
+import { invoke } from "@tauri-apps/api/core";
 import { decodePtyChunk } from "./pty";
 
 const { listeners } = vi.hoisted(() => ({
@@ -175,5 +178,85 @@ describe("PTY platform support", () => {
     expect(markUnsupportedNotified(id)).toBe(true);
     expect(markUnsupportedNotified(id)).toBe(false);
     expect(markUnsupportedNotified(`${id}-other`)).toBe(true);
+  });
+});
+
+describe("one call at a time per terminal (L-601)", () => {
+  /** Holds every backend call until it is settled by hand. */
+  function holdCalls() {
+    const calls: {
+      args: unknown;
+      done: () => void;
+      fail: (error: unknown) => void;
+    }[] = [];
+    vi.mocked(invoke).mockImplementation((_command, args) => {
+      return new Promise<undefined>((resolve, reject) => {
+        calls.push({ args, done: () => resolve(undefined), fail: reject });
+      });
+    });
+    return calls;
+  }
+  afterEach(() => {
+    vi.mocked(invoke).mockImplementation(async () => undefined);
+  });
+
+  it("keeps typing in order, merged while the terminal is busy", async () => {
+    const calls = holdCalls();
+    const first = writePty("lane-a", "a");
+    const second = writePty("lane-a", "b");
+    const third = writePty("lane-a", "c");
+    void writePty("lane-b", "x");
+    expect(calls.map((call) => call.args)).toEqual([
+      { id: "lane-a", data: "a" },
+      { id: "lane-b", data: "x" },
+    ]);
+    calls[1]!.done();
+    calls[0]!.done();
+    await first;
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls[2]!.args).toEqual({ id: "lane-a", data: "bc" });
+    calls[2]!.done();
+    await Promise.all([second, third]);
+  });
+
+  it("still sends what was typed after a failed call", async () => {
+    const calls = holdCalls();
+    const first = writePty("lane-c", "a");
+    const second = writePty("lane-c", "b");
+    calls[0]!.fail(new Error("broken"));
+    await expect(first).rejects.toThrow("broken");
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]!.args).toEqual({ id: "lane-c", data: "b" });
+    calls[1]!.done();
+    await second;
+  });
+
+  it("sends only the newest size", async () => {
+    const calls = holdCalls();
+    void resizePty("lane-d", 80, 24);
+    void resizePty("lane-d", 90, 24);
+    const last = resizePty("lane-d", 100, 30);
+    calls[0]!.done();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]!.args).toEqual({ id: "lane-d", cols: 100, rows: 30 });
+    calls[1]!.done();
+    await last;
+  });
+
+  it("drops waiting input when the terminal is stopped", async () => {
+    const calls = holdCalls();
+    void writePty("lane-e", "a");
+    const waiting = writePty("lane-e", "b");
+    const stopped = stopPty("lane-e");
+    // A new shell under the same id starts with a clean line.
+    void writePty("lane-e", "new");
+    for (const call of [...calls]) call.done();
+    await expect(waiting).rejects.toThrow("Terminal is not running");
+    await stopped;
+    expect(calls.map((call) => call.args)).toEqual([
+      { id: "lane-e", data: "a" },
+      { id: "lane-e" },
+      { id: "lane-e", data: "new" },
+    ]);
   });
 });

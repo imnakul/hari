@@ -39,7 +39,7 @@ import {
 import { IS_MAC } from "../../../platform/tauri/platform";
 import { attachGpuRenderer } from "../model/gpuRenderer";
 import "@xterm/xterm/css/xterm.css";
-import { hasTerminalSpawned, isTerminalStarted, isTerminalWanted, markTerminalExited, requestTerminalStart, retryTerminalStart, startTerminal, subscribeTerminalLifecycle, terminalExitCode } from "../../sessions/model/terminalLifecycle";
+import { hasTerminalSpawned, isTerminalStarted, isTerminalWanted, markTerminalExited, requestTerminalStart, retryTerminalStart, startTerminal, takeTerminalInput, subscribeTerminalLifecycle, terminalExitCode } from "../../sessions/model/terminalLifecycle";
 import { TYPOGRAPHY_CHANGE_EVENT, loadTerminalFontSize } from "../../settings/model/appearance";
 
 type Props = {
@@ -315,6 +315,13 @@ function LiveTerminalView({ id, cwd, active, onMetaChange }: Props) {
 
     let oscBuffer = "";
 
+    /** Spawns the shell, then types the command it was opened for (L-600). */
+    const spawnShell = async (dir: string): Promise<void> => {
+      await spawnPty(id, dir, term.cols, term.rows);
+      const input = takeTerminalInput(id);
+      if (input) void writePty(id, input).catch(() => undefined);
+    };
+
     let unsubscribe = () => {};
     const start = (): Promise<void> => {
       if (closed) return Promise.resolve();
@@ -347,9 +354,7 @@ function LiveTerminalView({ id, cwd, active, onMetaChange }: Props) {
         },
       );
       if (hasTerminalSpawned(id)) spawned.current = true;
-      return requestTerminalStart(id, () =>
-        spawnPty(id, cwd, term.cols, term.rows),
-      );
+      return requestTerminalStart(id, () => spawnShell(cwd));
     };
 
     // Deferred first spawn: restored terminals mount dormant and never reach
@@ -385,9 +390,7 @@ function LiveTerminalView({ id, cwd, active, onMetaChange }: Props) {
       term.clear();
       syncedRef.current = 0;
       spawned.current = false;
-      const next = retryTerminalStart(id, () =>
-        spawnPty(id, cwdRef.current, term.cols, term.rows),
-      );
+      const next = retryTerminalStart(id, () => spawnShell(cwdRef.current));
       currentAttemptRef.current = next;
       void next
         .then(() => {

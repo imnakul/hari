@@ -797,11 +797,39 @@ export function mobileFileHighlight(job: string, from: number) {
   return highlightProgress(job, Math.max(0, from));
 }
 
+/** Well under the 25 s the phone link waits before it checks the page. */
+const CHANGES_LIMIT_MS = 12_000;
+const LATE = Symbol("late");
+
+/** `work`, or LATE once `deadline` (epoch ms) has passed. The work itself is
+ *  left to finish; it only reads. */
+async function inTime<T>(work: Promise<T>, deadline: number): Promise<T | typeof LATE> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<typeof LATE>((resolve) => {
+    timer = setTimeout(() => resolve(LATE), Math.max(0, deadline - Date.now()));
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The uncommitted changes in the project's checkout, or in one of its
- *  worktrees when the phone names it. */
+ *  worktrees when the phone names it. Fork (L-604): files not read within the
+ *  time limit go out without their lines, as files past the size limit do. */
 export async function mobileProjectChanges(projectId: string, worktreePath?: string) {
-  const path = await mobileRoot(projectId, worktreePath);
-  const index = await gitDiffFiles(path);
+  const deadline = Date.now() + CHANGES_LIMIT_MS;
+  const listed = await inTime(
+    mobileRoot(projectId, worktreePath).then(async (path) => ({
+      path,
+      index: await gitDiffFiles(path),
+    })),
+    deadline,
+  );
+  if (listed === LATE)
+    throw new Error("Git is taking too long to list the changes. Try again in a moment.");
+  const { path, index } = listed;
   let budget = 1_000_000;
   const files = [];
   for (const file of index.files) {
@@ -809,14 +837,18 @@ export async function mobileProjectChanges(projectId: string, worktreePath?: str
       runs?: [string, number][];
     })[] = [];
     let palette: string[] | undefined;
-    if (budget > 0 && files.length < 30) {
-      const diff = await gitFileDiff(
-        path,
-        file.relative,
-        file.unstaged ? "unstaged" : "staged",
-      ).catch(() => null);
+    if (budget > 0 && files.length < 30 && Date.now() < deadline) {
+      const diff = await inTime(
+        gitFileDiff(
+          path,
+          file.relative,
+          file.unstaged ? "unstaged" : "staged",
+        ).catch(() => null),
+        deadline,
+      );
       if (
         diff &&
+        diff !== LATE &&
         !diff.binary &&
         !diff.tooLarge &&
         diff.original.length + diff.current.length <= budget
@@ -824,13 +856,16 @@ export async function mobileProjectChanges(projectId: string, worktreePath?: str
         budget -= diff.original.length + diff.current.length;
         lines = buildUnifiedFile(diff.original, diff.current).lines;
         // Its syntax colours too; the diff is still worth sending without them.
-        const highlighted = await highlightDiffForMobile(
-          file.relative,
-          diff.original,
-          diff.current,
-          lines,
+        const highlighted = await inTime(
+          highlightDiffForMobile(
+            file.relative,
+            diff.original,
+            diff.current,
+            lines,
+          ),
+          deadline,
         );
-        if (highlighted) ({ lines, palette } = highlighted);
+        if (highlighted && highlighted !== LATE) ({ lines, palette } = highlighted);
       }
     }
     files.push({
