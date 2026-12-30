@@ -42,6 +42,14 @@ const POP_ORIGIN = "top right";
 const POP_IN_MS = 200;
 const POP_OUT_MS = 160;
 const POP_OUT_EASE = "cubic-bezier(0.23, 1, 0.32, 1)";
+// Fork (L-607): `motion="grow"` grows the panel up and to the right out of its
+// bottom-left corner, starting as tall as what it is joined to (`--grow-from`).
+// Only the panel moves (transform); the caller's slot clips what is still
+// outside. No fade and no clip-path on the panel: either turns its blur off.
+const GROWN_FROM = "translate(-100%, calc(100% - var(--grow-from, 4rem)))";
+export const GROW_IN_MS = GLIDE_IN_MS;
+export const GROW_OUT_MS = GLIDE_OUT_MS;
+export const GROW_EASE = GLIDE_EASE;
 
 function reducedMotion(): boolean {
   return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -72,6 +80,9 @@ function panelWidth(box: HTMLElement): number {
  *
  * Fork (L-430): `motion="pop"` fades and scales the panel in from its top-right
  * corner and back out; the slot never animates its width.
+ *
+ * Fork (L-607): `motion="grow"` grows the panel out of the bottom-left corner
+ * of what holds it and back into it; the holder must hide its overflow.
  */
 export function SlidePanel({
   open,
@@ -85,7 +96,7 @@ export function SlidePanel({
 }: {
   open: boolean;
   appear?: boolean;
-  motion?: "width" | "slide" | "fold" | "pop";
+  motion?: "width" | "slide" | "fold" | "pop" | "grow";
   className?: string;
   /** Runs before the slide out starts (the Browser freezes its page). */
   beforeLeave?: () => Promise<void>;
@@ -214,6 +225,19 @@ export function SlidePanel({
       timer = window.setTimeout(done, ms);
     };
 
+    const growTo = (target: HTMLElement, show: boolean, done: () => void) => {
+      if (show && !target.style.transform) {
+        target.style.transition = "none";
+        target.style.transform = GROWN_FROM;
+        void target.offsetWidth;
+      }
+      const ms = show ? GROW_IN_MS : GROW_OUT_MS;
+      target.style.willChange = "transform";
+      target.style.transition = `transform ${ms}ms ${GROW_EASE}`;
+      target.style.transform = show ? "translate(0px, 0px)" : GROWN_FROM;
+      timer = window.setTimeout(done, ms);
+    };
+
     if (open) {
       if (!animate) {
         rest();
@@ -226,6 +250,7 @@ export function SlidePanel({
         latest.current.onMoving?.(false);
       };
       if (motion === "pop" && panel) popTo(panel, true, settle);
+      else if (motion === "grow" && panel) growTo(panel, true, settle);
       else if (fold && panel) {
         const room = panelWidth(node);
         // A fresh open starts with no room made; one turning around keeps the room it has.
@@ -256,6 +281,7 @@ export function SlidePanel({
     void (latest.current.beforeLeave?.() ?? Promise.resolve()).then(() => {
       if (cancelled) return;
       if (motion === "pop" && panel) popTo(panel, false, () => latest.current.onGone());
+      else if (motion === "grow" && panel) growTo(panel, false, () => latest.current.onGone());
       else if (fold && panel) {
         const from = node.getBoundingClientRect().width;
         pin(panel);

@@ -32,6 +32,7 @@ import {
 import { ResizeHandle } from "../../../shared/ui/ResizeHandle";
 import { SlidePanel } from "../../../shared/ui/SlidePanel";
 import { Toggle } from "../../../shared/ui/Toggle";
+import { OVERVIEW_MIN_CHAT } from "../model/overviewPlace";
 import type { Block, Session } from "../model/session";
 import {
   saveSessionMetadata,
@@ -100,14 +101,15 @@ import {
   SummaryGroupRow,
   type RowLink,
 } from "./SessionPanelItems";
+import { useOverviewPlace } from "./useOverviewPlace";
 import { useSessionMetadata } from "./useSessionMetadata";
 
 /**
- * Session overview (fork, L-191; reworked in L-192): a glass panel docked on
- * the right of a chat pane. Header: the chat's label and Auto; tabs Summary
+ * Session overview (fork, L-191; reworked in L-192): a glass panel joined to
+ * the right of a chat's composer (L-607). Header: the chat's label and Auto; tabs Summary
  * (the chat's AI notes, grouped by heading), Timeline (AI points by day,
  * newest first), Bookmarks and Files changed.
- * Below `DOCK_MIN_CHAT` of room for the chat it folds into a button that
+ * Below `OVERVIEW_MIN_CHAT` of room for the chat it folds into a button that
  * opens it over the chat instead.
  */
 const TAB_LABEL: Record<SessionPanelTab, string> = {
@@ -118,7 +120,6 @@ const TAB_LABEL: Record<SessionPanelTab, string> = {
   tasks: "Tasks",
   notes: "Notes",
 };
-const DOCK_MIN_CHAT = 440;
 const NO_TASK_TURNS: Readonly<Record<string, string>> = {};
 
 /** How many of a cached list match; 0 while it has not loaded. */
@@ -184,8 +185,6 @@ type DockProps = {
   /** The transcript as shown (with provider history), for links and files. */
   blocks: readonly Block[];
   title: string;
-  /** The row the panel docks into; its width decides docked or folded. */
-  row: React.RefObject<HTMLElement | null>;
   /** `quote`: a bookmark's words, pulsed in the chat after the scroll (L-192). */
   onNavigate: (blockId: string, quote?: string) => Promise<boolean>;
   onOpenFile: (path: string) => void;
@@ -193,54 +192,82 @@ type DockProps = {
   recents: RecentProject[];
 };
 
-/** Docks the panel when there is room, otherwise a button that opens it over the chat. */
-export function SessionPanelDock(props: DockProps): ReactNode {
+/** Joins the panel to the composer when there is room, otherwise a button that opens it over the chat. */
+export function SessionPanelDock({
+  centred,
+  composerDocked,
+  ...props
+}: DockProps & {
+  /** "Centre chat in the window" (L-518) is moving the chat. */
+  centred: boolean;
+  /** The composer sits at the bottom, not in the middle of an empty chat. */
+  composerDocked: boolean;
+}): ReactNode {
   const view = useSessionPanelView();
   const [rowWidth, setRowWidth] = useState(0);
   const [overlay, setOverlay] = useState(false);
-  useEffect(() => {
-    const row = props.row.current;
-    if (!row) return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setRowWidth(Math.round(entry.contentRect.width));
-    });
-    observer.observe(row);
-    return () => observer.disconnect();
-  }, [props.row]);
-  const folded = rowWidth > 0 && rowWidth - view.width < DOCK_MIN_CHAT;
-  // Fork (L-219): the panel slides in and out, and stays mounted until it has
-  // slid out. Already open when the chat mounts: no slide.
-  // Fork (L-436): it glides with transform and opacity (`motion="slide"`); the
-  // width motion laid out the whole chat on every frame, so a long chat
-  // dropped frames and the slide looked like a jump.
+  const anchor = useRef<HTMLSpanElement>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  const folded = rowWidth > 0 && rowWidth - view.width < OVERVIEW_MIN_CHAT;
+  // Fork (L-219): the panel moves in and out, and stays mounted until it has
+  // gone. Already open when the chat mounts: no motion.
   const open = view.open && (!folded || overlay);
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
+  const { pinned, onLiveWidth } = useOverviewPlace({
+    anchor,
+    slot,
+    active: (open || mounted) && !folded,
+    open,
+    width: view.width,
+    centred,
+    docked: composerDocked,
+    rowWidth,
+    onRowWidth: setRowWidth,
+  });
   const settled = useRef(false);
   useEffect(() => {
     settled.current = true;
   }, []);
-  const panel =
-    open || mounted ? (
-      <SlidePanel
-        open={open}
-        appear={settled.current}
-        motion="slide"
-        className={folded ? "absolute inset-y-0 right-0 z-20" : ""}
-        onGone={() => setMounted(false)}
-      >
-        <SessionPanel
-          {...props}
-          floating={folded}
-          view={
+  const panel = (
+    <>
+      <span ref={anchor} hidden />
+      {open || mounted ? (
+        // Fork (L-607): the slot starts at the composer's right edge and moves
+        // with the chat (`chat-centre`); the panel grows out of its corner.
+        // Another key when folded, so no measured place is left on it.
+        <div
+          key={folded ? "over" : "joined"}
+          ref={slot}
+          className={
             folded
-              ? { ...view, width: Math.min(view.width, Math.max(SESSION_PANEL_MIN_WIDTH, rowWidth - 16)) }
-              : view
+              ? "absolute inset-y-0 right-0 z-20 flex"
+              : "chat-centre absolute z-20 flex overflow-hidden"
           }
-          onClose={folded ? () => setOverlay(false) : () => saveSessionPanelView({ open: false })}
-        />
-      </SlidePanel>
-    ) : null;
+        >
+          <SlidePanel
+            open={open}
+            appear={settled.current}
+            motion={folded ? "slide" : "grow"}
+            onGone={() => setMounted(false)}
+          >
+            <SessionPanel
+              {...props}
+              floating={folded}
+              pinned={folded || pinned}
+              onLiveWidth={onLiveWidth}
+              view={
+                folded
+                  ? { ...view, width: Math.min(view.width, Math.max(SESSION_PANEL_MIN_WIDTH, rowWidth - 16)) }
+                  : view
+              }
+              onClose={folded ? () => setOverlay(false) : () => saveSessionPanelView({ open: false })}
+            />
+          </SlidePanel>
+        </div>
+      ) : null}
+    </>
+  );
   if (!view.open || !folded || overlay) return panel;
   return (
     <>
@@ -582,11 +609,17 @@ function SessionPanel({
   onNavigate,
   onOpenFile,
   floating,
+  pinned,
+  onLiveWidth,
   onClose,
 }: DockProps & {
   view: SessionPanelView;
   /** Over the chat rather than beside it: keeps the normal blur (L-599). */
   floating: boolean;
+  /** Its right edge stays put, so it is resized from the left; otherwise from the right. */
+  pinned: boolean;
+  /** The width while its edge is dragged; null once let go. */
+  onLiveWidth: (width: number | null) => void;
   onClose: () => void;
 }): ReactNode {
   const { data, loaded } = useSessionPanelData(session.id);
@@ -908,7 +941,9 @@ function SessionPanel({
       ref={frame}
       aria-label="Session overview"
       style={{ width: view.width }}
-      className="relative isolate my-2 mr-2 flex shrink-0 flex-col overflow-hidden rounded-xl border border-content/10 shadow-xl"
+      className={`relative isolate flex shrink-0 flex-col overflow-hidden border border-content/10 ${
+        floating ? "my-2 mr-2 rounded-xl shadow-xl" : "overview-joined-panel"
+      }`}
     >
       <GlassBackdrop panel={!floating} />
       <ResizeHandle
@@ -917,11 +952,12 @@ function SessionPanel({
         min={SESSION_PANEL_MIN_WIDTH}
         max={SESSION_PANEL_MAX_WIDTH}
         defaultValue={DEFAULT_WIDTH}
-        placement="inset-y-0 left-0"
-        reverse
+        placement={pinned ? "inset-y-0 left-0" : "inset-y-0 right-0"}
+        reverse={pinned}
         look="line"
         onLive={(width) => {
           if (frame.current) frame.current.style.width = `${width ?? view.width}px`;
+          onLiveWidth(width);
         }}
         onCommit={(width) => saveSessionPanelView({ width: clampPanelWidth(width) })}
       />

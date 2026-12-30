@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-30 22:45 IST — Session overview joined to the composer (L-607)
+- Type: change
+- Why: the panel stood at the window's far right edge, away from the chat, with empty space between.
+- What: it now grows up and to the right out of the composer's right edge, bottoms level and sharing one border, and folds back into it. In a wide window the chat glides left just enough (transform only, no new layout) and the prompt marks move to the right of the panel, or hide if there is no room. With less room the chat narrows once, as before; under 440px for the chat, the button that opens it over the chat stays. Width is dragged from whichever edge is free. In an empty chat it stands beside the centred composer.
+- Files: [overviewPlace.ts](src/features/sessions/model/overviewPlace.ts), [useOverviewPlace.ts](src/features/sessions/ui/useOverviewPlace.ts), [SessionPanel.tsx](src/features/sessions/ui/SessionPanel.tsx), [SessionPane.tsx](src/features/sessions/ui/SessionPane.tsx), [SlidePanel.tsx](src/shared/ui/SlidePanel.tsx), [index.css](src/styles/index.css)
+- Verified: tsc ✅ vitest 9590 ✅ (iconCatalog and useSessionBoard failed in the full run under load; both pass alone) | a small browser page with the real placement and motion code: panel and composer stay joined on every step, opening and closing | manual: open and close it in a wide, a medium and a split window; drag its edge; open it in an empty chat, then send; light theme
+- Commit: this commit
+
 ## 2026-12-30 19:10 IST — Share: pictures copy with Hari behind, and sends survive a failed read (L-605, L-606)
 - Type: fix
 - Why: Copy on a picture failed with "Document is not focused" when the user had already moved to another app, as a web page may write to the clipboard only while in front. Sending a photo from the phone could stop with "readBytes has been rejected": very likely expo-file-system 57 lets Android close the picked file mid-send (not reproduced on a phone).

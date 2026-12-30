@@ -667,8 +667,7 @@ const LocalSessionPane = memo(function LocalSessionPane({
   const sakha = sakhaForSession(session.id);
   const visualDefault = useVisualDefault();
   const agent = sakha ? sakhaLook(sakha) : undefined;
-  const paneRow = useRef<HTMLDivElement>(null);
-  // Session overview (L-191, L-192): docked right; not for Sakhas, inbox asks or remote chats.
+  // Session overview (L-191, L-192, L-607): joined to the composer; not for Sakhas, inbox asks or remote chats.
   const panelEnabled = !agent && !session.inboxAsk && !remote;
   const panelView = useSessionPanelView();
   // Coming back to a chat after the chosen wait opens the overview on its
@@ -1458,11 +1457,11 @@ const LocalSessionPane = memo(function LocalSessionPane({
         </div>
       ) : null}
       <div
-        ref={paneRow}
         className="relative flex min-h-0 min-w-0 flex-1"
       >
         <div
           ref={chatColumn}
+          data-chat-column
           className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         >
           {visible && historyNotice ? (
@@ -1923,7 +1922,8 @@ const LocalSessionPane = memo(function LocalSessionPane({
             session={session}
             blocks={history.transcriptBlocks}
             title={title}
-            row={paneRow}
+            centred={centreChat}
+            composerDocked={dockComposer}
             onNavigate={(blockId, quote) => navigateBlock(blockId, undefined, quote)}
             onOpenFile={onOpenFile}
             recents={recents}

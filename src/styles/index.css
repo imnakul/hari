@@ -4968,7 +4968,37 @@ html.theme-light .btw-burst {
    width in the same frame, and easing it showed the chat jump and glide back
    whenever a side panel opened or closed. */
 .chat-centre {
-  translate: var(--chat-centre-shift, 0px) 0;
+  translate: calc(var(--chat-centre-shift, 0px) + var(--overview-shift, 0px)) 0;
+}
+/* Fork (L-607): the Session overview joined to the composer. Opening and
+   closing it moves the chat aside without a new width, so here easing is
+   right: chat and panel glide together. `useOverviewPlace` sets all of this. */
+[data-overview-glide] .chat-centre {
+  transition: translate var(--overview-glide);
+}
+.overview-joined-panel {
+  border-radius: var(--radius-lg, 0.5rem);
+}
+html.layout-inset .overview-joined-panel {
+  border-radius: var(--radius-xl, 0.75rem);
+}
+/* Where they meet, both corners are square, so they read as one surface. */
+[data-overview-joined] .overview-joined-panel,
+html.layout-inset [data-overview-joined] .overview-joined-panel {
+  border-bottom-left-radius: 0;
+}
+html [data-overview-joined] > [data-chat-column] [data-session-composer] [data-composer-box] {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+/* A linked item's update card stays beside the panel, not on top of it. */
+[data-overview="attached"] > [data-chat-column] :has(> .linked-activity-notice) {
+  right: calc(var(--overview-room, 0px) + 0.75rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-overview-glide] .chat-centre {
+    transition: none;
+  }
 }
 /* The prompt marks stand just right of the centred column (half of max-w-4xl,
    plus 2.5rem for the marks), never past their usual place at the pane's edge.
@@ -4977,6 +5007,13 @@ html.theme-light .btw-burst {
   translate: calc(
       1rem - max(1rem, 50cqw - 30.5rem - var(--chat-centre-shift, 1000rem))
     ) -50%;
+}
+/* Fork (L-607): the marks stand right of the open panel, if there is room. */
+[data-overview="attached"] .prompt-outline-rail {
+  translate: 0 -50%;
+}
+[data-overview="attached"]:not([data-overview-marks]) .prompt-outline-rail {
+  visibility: hidden;
 }
 
 /* Match the composer box it morphs out of. */

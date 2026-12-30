@@ -23,7 +23,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const render = (open: boolean, onGone: () => void, motion: "fold" | "pop" = "fold") =>
+const render = (open: boolean, onGone: () => void, motion: "fold" | "pop" | "grow" = "fold") =>
   act(() =>
     root.render(
       createElement(
@@ -136,4 +136,25 @@ it("turns around mid-close from where it is, without jumping back to the start",
   expect(panel.style.opacity).toBe("1");
   act(() => vi.runAllTimers());
   expect(onGone).not.toHaveBeenCalled();
+});
+
+// Fork (L-607): the Session overview grows out of the composer's corner.
+
+it("grows from its bottom-left corner with a transform only, and back", async () => {
+  const onGone = vi.fn();
+  render(true, onGone, "grow");
+  const panel = container.querySelector("aside")!;
+  expect(panel.style.transition).toBe("transform 340ms cubic-bezier(0.32, 0.72, 0, 1)");
+  expect(panel.style.opacity).toBe("");
+  expect((container.firstElementChild as HTMLElement).style.width).toBe("");
+  act(() => vi.runAllTimers());
+  expect(panel.style.transform).toBe("");
+  render(false, onGone, "grow");
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(panel.style.transform).toContain("translate(-100%");
+  expect(onGone).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(260));
+  expect(onGone).toHaveBeenCalledOnce();
 });
