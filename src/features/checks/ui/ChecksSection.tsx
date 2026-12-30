@@ -8,7 +8,9 @@ import type { Task } from "../../tasks/tasks";
 import {
   addOwnNote,
   checkGroups,
+  checkText,
   doesNotWorkText,
+  OWN_NOTE_MAX,
   setCheckDone,
   type ChecksScope,
 } from "../model/checkItems";
@@ -38,6 +40,7 @@ function CheckRow({
   onDoesNotWork?: () => void;
 }): ReactElement {
   const done = isDone(task);
+  const text = checkText(task);
   return (
     <li className="flex items-start gap-1 rounded-md py-0.5 pl-1 pr-1 hover:bg-content/5">
       <button
@@ -60,12 +63,12 @@ function CheckRow({
         </span>
       </button>
       <p
-        title={task.body || undefined}
-        className={`min-w-0 flex-1 break-words py-[3px] text-[12.5px] leading-snug ${
+        title={text === task.title ? task.body || undefined : undefined}
+        className={`min-w-0 flex-1 whitespace-pre-wrap break-words py-[3px] text-[12.5px] leading-snug ${
           done ? "text-content/35 line-through" : "text-content/85"
         }`}
       >
-        {task.title}
+        {text}
         {otherChat ? <span className="text-[11px] text-content/40"> · another chat</span> : null}
       </p>
       {onDoesNotWork && !done ? (
@@ -121,7 +124,7 @@ export function ChecksSection({
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const { replies, notes } = checkGroups(tasks.items, chat, scope, ticked);
   const open = [...replies, ...notes].filter((task) => !isDone(task));
 
@@ -197,7 +200,7 @@ export function ChecksSection({
           <PanelTextButton
             icon={Plus}
             expanded={adding}
-            title="Add your own line"
+            title="Add your own note"
             onClick={() => (adding ? closeInput() : setAdding(true))}
           >
             Add
@@ -207,18 +210,18 @@ export function ChecksSection({
     >
       <RevealHeight open={adding}>
         <div className="px-2 pb-1.5 pt-1">
-          <input
+          <textarea
             ref={input}
-            type="text"
+            rows={1}
             autoFocus
-            maxLength={200}
-            className={PANEL_INPUT}
-            aria-label="Your own line"
-            placeholder="Something to check or keep in mind, then Enter"
+            maxLength={OWN_NOTE_MAX}
+            className={`${PANEL_INPUT} field-sizing-content block max-h-48 resize-none`}
+            aria-label="Your own note"
+            placeholder="Something to check or keep in mind. Enter saves, Shift+Enter starts a new line"
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
               void add();
             }}

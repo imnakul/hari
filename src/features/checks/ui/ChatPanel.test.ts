@@ -86,14 +86,12 @@ async function click(element: HTMLElement | null | undefined): Promise<void> {
   await act(async () => element!.click());
   await flush();
 }
-async function open(): Promise<ReturnType<typeof vi.fn>> {
-  const onOpenTasks = vi.fn();
+async function open(): Promise<void> {
   await act(async () =>
-    root.render(createElement(ChatPanelButton, { chat: { id: "s1", cwd: "C:/app" }, onOpenTasks })),
+    root.render(createElement(ChatPanelButton, { chat: { id: "s1", cwd: "C:/app" } })),
   );
   await flush();
   await click(container.querySelector<HTMLElement>("button"));
-  return onOpenTasks;
 }
 
 it("counts what is left to check and keeps the two kinds apart", async () => {
@@ -104,7 +102,8 @@ it("counts what is left to check and keeps the two kinds apart", async () => {
   expect(checks.textContent).toContain("From replies");
   expect(checks.textContent).not.toContain("Elsewhere");
   expect(checks.textContent).not.toContain("Real task");
-  expect(byLabel("Tasks")!.textContent).toContain("Real task");
+  // Tasks live in the Session overview only.
+  expect(byLabel("Tasks")).toBeNull();
   await click(byText("Project"));
   expect(byLabel("To check")!.textContent).toContain("Elsewhere");
 });
@@ -121,9 +120,9 @@ it("ticks an item off, and lets it be brought back while the panel is open", asy
 it("adds an own line with Enter and is ready for the next", async () => {
   await open();
   await click(byText("Add"));
-  const input = byLabel("Your own line") as HTMLInputElement;
+  const input = byLabel("Your own note") as HTMLTextAreaElement;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Try dark mode");
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Try dark mode");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => {
@@ -141,10 +140,15 @@ it("starts a reply about an item that does not work, and closes", async () => {
   expect(byLabel("To check")).toBeNull();
 });
 
-it("opens a task in the Session overview", async () => {
-  const onOpenTasks = await open();
-  await click(byText("Real task"));
-  expect(onOpenTasks).toHaveBeenCalledWith(store.rows[0]!.id);
+it("keeps a long note whole, with its line breaks", async () => {
+  const { addOwnNote, checkText } = await import("../model/checkItems");
+  const long = `First line\n${"word ".repeat(100)}end`;
+  const saved = await addOwnNote({ id: "s1", cwd: "C:/app" }, long);
+  expect(saved.title.length).toBe(200);
+  expect(checkText(saved)).toBe(long);
+  expect((await addOwnNote({ id: "s1", cwd: "C:/app" }, " Short ")).body).toBe("");
+  await open();
+  expect(byLabel("To check")!.textContent).toContain(long);
 });
 
 it("shows a loader on the button while this chat's followed work runs", async () => {
@@ -157,7 +161,7 @@ it("shows a loader on the button while this chat's followed work runs", async ()
   let id = "";
   await act(async () => void (id = follow(build("v1"), { cwd: "C:/app", sessionId: "s1" }).id));
   expect(spins()).toBe(true);
-  expect(button.getAttribute("aria-label")).toBe("Tasks and checks, 2 to check, 1 in progress");
+  expect(button.getAttribute("aria-label")).toBe("Checks and following, 2 to check, 1 in progress");
   await act(async () => void patchFollowed(id, (item) => ({ ...item, state: "passed" })));
   expect(spins()).toBe(false);
   await act(async () => unfollow(id));

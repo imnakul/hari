@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-30 09:12 IST — Checks panel: no Tasks, longer notes, wider (L-588)
+- Type: change
+- Why: tasks are already in the Session overview, and an own note was cut at 200 characters.
+- What: the panel holds "To check" and Following only, and is called Checks and following. A note of your own can be 4,000 characters with line breaks (Shift+Enter); the box grows as you type. The panel is 480px wide, was 380px. Notes cut before this stay cut.
+- Files: [ChatPanel.tsx](src/features/checks/ui/ChatPanel.tsx), [ChatPanelButton.tsx](src/features/checks/ui/ChatPanelButton.tsx), [ChecksSection.tsx](src/features/checks/ui/ChecksSection.tsx), [checkItems.ts](src/features/checks/model/checkItems.ts), [SessionPane.tsx](src/features/sessions/ui/SessionPane.tsx)
+- Verified: VERIFIED | manual: add a long note with a line break; the panel in a narrow window
+- Commit: this commit
+
 ## 2026-12-30 09:10 IST — Panel blur, glass on the side panels; Glass by area removed (L-599, L-483)
 - Type: feature + removal
 - Why: the pull request, issue, build, task and Ask panels had no blur; menus and panels need different amounts; Glass by area added layers for little gain.

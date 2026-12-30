@@ -141,11 +141,23 @@ export async function saveChecksFromReply(chat: FinishedChat): Promise<number> {
   return plan.add.length;
 }
 
-/** Adds a line of the user's own to this chat's list. */
+/** The longest note of the user's own. */
+export const OWN_NOTE_MAX = 4000;
+/** A stored title is cut here (`TITLE_MAX` in `tasks.rs`). */
+const TITLE_MAX = 200;
+
+/** What a row shows: a long note is whole in its body, cut in its title. */
+export function checkText(task: Task): string {
+  return (isOwnNote(task) && task.body) || task.title;
+}
+
+/** Adds a note of the user's own to this chat's list. */
 export function addOwnNote(chat: ChatRef, text: string): Promise<Task> {
+  const whole = text.trim();
+  const title = whole.replace(/\s+/g, " ");
   return createTask({
-    title: text.replace(/\s+/g, " ").trim(),
-    body: "",
+    title: [...title].slice(0, TITLE_MAX).join(""),
+    body: whole === title && [...title].length <= TITLE_MAX ? "" : whole,
     tags: [OWN_NOTE_TAG],
     projectCwd: projectOf(chat.cwd),
     sourceSessionId: chat.id,

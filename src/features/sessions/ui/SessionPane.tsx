@@ -20,7 +20,6 @@ import {
 import { BrowserPanelButton } from "../../browser/ui/BrowserPanelButton";
 import { takeCheckReply, useCheckReplyWaiting } from "../../checks/model/checkReply";
 import { ChatPanelButton } from "../../checks/ui/ChatPanelButton";
-import { openPanelItem } from "../model/sessionPanelPlace";
 import { useSessionSnapshot } from "../model/sessionStateStore";
 import {
   memo,
@@ -1328,10 +1327,6 @@ const LocalSessionPane = memo(function LocalSessionPane({
             <ChatPanelButton
               key={session.id}
               chat={{ id: session.id, cwd: session.cwd }}
-              onOpenTasks={(taskId) => {
-                if (taskId) openPanelItem(session.id, "tasks", taskId);
-                saveSessionPanelView({ open: true, tab: "tasks" });
-              }}
             />
           ) : null}
           <button

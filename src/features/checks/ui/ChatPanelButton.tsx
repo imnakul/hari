@@ -13,13 +13,11 @@ import {
 import { openCheckCount } from "../model/checkItems";
 import { ChatPanel, panelScope } from "./ChatPanel";
 
-/** Fork (L-588): opens the chat's tasks, checks and followed work. */
+/** Fork (L-588): opens the chat's checks and followed work. */
 export function ChatPanelButton({
   chat,
-  onOpenTasks,
 }: {
   chat: { id: string; cwd: string };
-  onOpenTasks: (taskId?: string) => void;
 }): ReactElement {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -39,8 +37,8 @@ export function ChatPanelButton({
         onClick={() => setOpen((now) => !now)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={["Tasks and checks", ...notes].join(", ")}
-        title={notes.length > 0 ? `Tasks and checks (${notes.join(", ")})` : "Tasks and checks"}
+        aria-label={["Checks and following", ...notes].join(", ")}
+        title={notes.length > 0 ? `Checks and following (${notes.join(", ")})` : "Checks and following"}
         className={`flex h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1 transition-colors duration-100 hover:bg-content/5 hover:text-content ${
           open ? "text-accent" : "text-content/50"
         }`}
@@ -62,22 +60,14 @@ export function ChatPanelButton({
           side="top"
           align="end"
           gap={8}
-          width={380}
-          maxHeight={520}
+          width={480}
+          maxHeight={560}
           role="dialog"
-          aria-label="Tasks and checks"
+          aria-label="Checks and following"
           onDismiss={close}
           className="flex flex-col overflow-hidden"
         >
-          <ChatPanel
-            chat={chat}
-            tasks={tasks}
-            onClose={close}
-            onOpenTasks={(taskId) => {
-              close();
-              onOpenTasks(taskId);
-            }}
-          />
+          <ChatPanel chat={chat} tasks={tasks} onClose={close} />
         </Popover>
       ) : null}
     </>
