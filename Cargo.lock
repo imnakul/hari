@@ -2008,6 +2008,7 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "block2",
+ "clipboard-win",
  "hari-mobile-link",
  "hostname",
  "if-addrs",

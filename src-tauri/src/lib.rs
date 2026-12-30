@@ -80,6 +80,7 @@ mod notifications;
 mod pasteboard;
 mod perf_probe;
 mod pi_usage;
+mod picture_clipboard;
 mod process_gpu;
 mod process_metrics;
 mod process_stats;
@@ -811,6 +812,7 @@ pub fn run() {
             fs::reveal_path,
             pasteboard::clipboard_file_paths,
             pasteboard::clipboard_image,
+            picture_clipboard::clipboard_set_picture,
             pasteboard::copy_file_to_clipboard,
             fs::clone_repo,
             fs::read_file_preview,

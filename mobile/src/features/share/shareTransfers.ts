@@ -17,6 +17,7 @@ import {
   takeNativeShared,
 } from "@/features/liveUpdates/nativeLive";
 
+import { pieceReader } from "./pieceReader";
 import {
   autoDownloads,
   bytesToBase64,
@@ -457,13 +458,12 @@ async function upload(id: string, command: Command) {
     const start = await uploaded(id, size, command);
     if (!start.done) {
       await awake(size, async () => {
-        const handle = source.open(FileMode.ReadOnly);
+        const reader = pieceReader(() => source.open(FileMode.ReadOnly));
         try {
           let offset = start.received;
-          if (offset > 0) handle.offset = offset;
           setShareProgress(id, size ? offset / size : 0);
           for (;;) {
-            const bytes = handle.readBytes(Math.min(SHARE_CHUNK_BYTES, size - offset));
+            const bytes = reader.read(offset, Math.min(SHARE_CHUNK_BYTES, size - offset));
             if (!bytes.length && offset < size) throw new Error("The file changed while sending");
             const answer = parseUploadAnswer(
               await command<unknown>("share.upload", {
@@ -483,7 +483,7 @@ async function upload(id: string, command: Command) {
             setShareProgress(id, size ? offset / size : 1);
           }
         } finally {
-          handle.close();
+          reader.close();
         }
       });
     }

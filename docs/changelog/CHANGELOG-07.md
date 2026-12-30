@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-30 19:10 IST — Share: pictures copy with Hari behind, and sends survive a failed read (L-605, L-606)
+- Type: fix
+- Why: Copy on a picture failed with "Document is not focused" when the user had already moved to another app, as a web page may write to the clipboard only while in front. Sending a photo from the phone could stop with "readBytes has been rejected": very likely expo-file-system 57 lets Android close the picked file mid-send (not reproduced on a phone).
+- What: on Windows, Hari puts the picture on the clipboard itself, turned upright, and tries for about a second if another app holds the clipboard. This covers Share, pictures in chats and Storage settings. Kinds it can't read (SVG, AVIF, BMP) are still copied by the page. The phone opens the file again and goes on from the same place; if that fails too, the message says why. The phone part needs an app update.
+- Files: [picture_clipboard.rs](src-tauri/src/picture_clipboard.rs), [clipboard.ts](src/platform/tauri/clipboard.ts), [pieceReader.ts](mobile/src/features/share/pieceReader.ts), [shareTransfers.ts](mobile/src/features/share/shareTransfers.ts)
+- Verified: typecheck (desktop, phone); desktop tests 9,581 pass, with 4 timing failures under load that pass alone; phone tests pass; Rust 1,223 pass, 14 fail for the known folder-link reason (`codex_sakha_store`, `skills::manage`, also failing before this change). Not checked: a real copy and paste on Windows, and a send from a phone.
+- Commit: this commit; hari-landing f581
+
 ## 2026-12-30 12:00 IST — Run button on PowerShell blocks; freezes: less, and recorded (L-600 to L-604)
 - Type: feature + fix
 - Why: a command in a reply had to be copied into a terminal by hand. The 30 Dec freeze review found terminal calls on the window's thread, no record of a freeze, no low-memory signal on Windows, and phone change lists that ran past 25 s.

@@ -7,6 +7,7 @@ import {
   MAX_EMBED_BYTES,
 } from "../../features/sessions/model/attachments";
 import type { Attachment } from "../../features/sessions/model/session";
+import { IS_WINDOWS } from "./platform";
 
 type CopiedFile = { name: string; mimeType: string; data: string };
 
@@ -222,8 +223,16 @@ export async function copyText(text: string): Promise<void> {
  * Puts an image on the clipboard. WebView2 and WebKit only accept PNG, so
  * other formats are redrawn to PNG first; the first frame of an animation
  * is what gets copied.
+ *
+ * Fork (Hari, L-605): on Windows the app itself copies it. The page may write
+ * only while its window is in front, which failed when the user had already
+ * gone to the app to paste into. The page still copies what the app can't read.
  */
 export async function copyImage(image: Blob): Promise<void> {
+  if (IS_WINDOWS) {
+    const bytes = new Uint8Array(await image.arrayBuffer());
+    if (await invoke<boolean>("clipboard_set_picture", bytes)) return;
+  }
   const png = image.type === "image/png" ? image : await toPng(image);
   await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }

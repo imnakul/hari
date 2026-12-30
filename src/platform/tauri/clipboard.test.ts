@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   copyFormattedText,
+  copyImage,
   copyMessage,
   messageFilesFromClipboard,
 } from "./clipboard";
@@ -14,6 +15,13 @@ import {
 } from "../../features/sessions/model/attachments";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const system = vi.hoisted(() => ({ windows: false }));
+vi.mock("./platform", async (original) => ({
+  ...(await original<typeof import("./platform")>()),
+  get IS_WINDOWS() {
+    return system.windows;
+  },
+}));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -308,4 +316,46 @@ it("copies a context note's text instead of failing (L-410)", async () => {
   expect(await navigator.clipboard.readText()).toBe(
     "Fix this\n\nPage feedback: 1 item\n\n1. asdas",
   );
+});
+
+describe("copying a picture (L-605)", () => {
+  const picture = new Blob([Uint8Array.from([1, 2, 3])], { type: "image/png" });
+  const pageCopy = () => vi.spyOn(navigator.clipboard, "write").mockResolvedValue();
+  beforeEach(() => {
+    system.windows = true;
+    vi.mocked(invoke).mockReset();
+  });
+  afterEach(() => {
+    system.windows = false;
+  });
+
+  it("goes through the app on Windows, whichever window is in front", async () => {
+    vi.mocked(invoke).mockResolvedValue(true);
+    const write = pageCopy();
+    await copyImage(picture);
+    expect(invoke).toHaveBeenCalledWith("clipboard_set_picture", Uint8Array.from([1, 2, 3]));
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("is left to the page when the app can't read that kind", async () => {
+    vi.mocked(invoke).mockResolvedValue(false);
+    const write = pageCopy();
+    await copyImage(picture);
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("says so when another app holds the clipboard", async () => {
+    vi.mocked(invoke).mockRejectedValue("Another app is using the clipboard. Try again.");
+    const write = pageCopy();
+    await expect(copyImage(picture)).rejects.toBe("Another app is using the clipboard. Try again.");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("stays with the page on other systems", async () => {
+    system.windows = false;
+    const write = pageCopy();
+    await copyImage(picture);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledOnce();
+  });
 });
