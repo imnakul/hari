@@ -1326,7 +1326,12 @@ const LocalSessionPane = memo(function LocalSessionPane({
           {visible ? (
             <ChatPanelButton
               key={session.id}
-              chat={{ id: session.id, cwd: session.cwd }}
+              chat={{
+                id: session.id,
+                cwd: session.cwd,
+                title: session.title,
+                started: session.blocks.some((block) => block.role === "user" && !block.draft),
+              }}
             />
           ) : null}
           <button

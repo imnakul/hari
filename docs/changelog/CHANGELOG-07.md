@@ -2,12 +2,20 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-30 10:05 IST — Scheduled prompts carry files and show in the chat's panel (L-494, L-588)
+- Type: feature
+- Why: a prompt set for later could only be text, and a chat did not show what was waiting to be sent in it.
+- What: the schedule form takes up to 20 images or documents: Attach, paste or drop. Only the path is kept, so a file moved or deleted before the time fails the run and names the file. The Checks and following panel lists the chat's (or the project's) waiting prompts, with edit and delete; "Schedule" opens the form set to this chat. The phone can't set or see the files, and its edits keep them; `scheduledFiles` is removed from every phone request. Settings → Storage leaves out pasted files a waiting prompt needs. Dropping files on a dialog no longer also attaches them to the chat behind it.
+- Files: [scheduled_prompts.rs](src-tauri/src/scheduled_prompts.rs), [mobile_access.rs](src-tauri/src/mobile_access.rs), [attachment_storage.rs](src-tauri/src/attachment_storage.rs), [ScheduledPromptForm.tsx](src/features/scheduled-prompts/ui/ScheduledPromptForm.tsx), [ScheduledSection.tsx](src/features/scheduled-prompts/ui/ScheduledSection.tsx), [scheduledFiles.ts](src/features/scheduled-prompts/model/scheduledFiles.ts), [ChatPanelButton.tsx](src/features/checks/ui/ChatPanelButton.tsx), [App.tsx](src/app/App.tsx), [useFileDrop.ts](src/features/sessions/hooks/useFileDrop.ts)
+- Verified: tsc ✅ vitest 9556 ✅ (iconCatalog hit its 5 s limit in the full run; passes alone) cargo fmt ✅ cargo test 1225 ✅ | manual: schedule a prompt with an image and a PDF two minutes ahead, in this chat and in a new chat; drop a file on the form; edit it from the panel
+- Commit: this commit; hari-landing f575 to f577
+
 ## 2026-12-30 09:30 IST — Notes and checks go into your message; notes can be edited (L-588)
 - Type: feature
 - Why: own notes are things to bring up in the chat later, so they need a way into the message, and a typo should not mean adding the note again.
 - What: every note has "Add to chat", and "Doesn't work" on a check no longer closes the panel, so several items can go into one message. An added item shows a tick on its button. Click a note to change it: Enter saves, Shift+Enter starts a new line, Escape leaves it as it was. An item of another chat still opens that chat.
 - Files: [ChecksSection.tsx](src/features/checks/ui/ChecksSection.tsx), [ChatPanelButton.tsx](src/features/checks/ui/ChatPanelButton.tsx), [checkItems.ts](src/features/checks/model/checkItems.ts), [checkReply.ts](src/features/checks/model/checkReply.ts)
-- Verified: VERIFIED | manual: add two notes and a check to one message; edit a note, then Escape
+- Verified: tsc ✅ vitest ✅ (same run as the entry above) | manual: add two notes and a check to one message; edit a note, then Escape
 - Commit: this commit
 
 ## 2026-12-30 09:12 IST — Checks panel: no Tasks, longer notes, wider (L-588)
@@ -15,7 +23,7 @@ Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last comm
 - Why: tasks are already in the Session overview, and an own note was cut at 200 characters.
 - What: the panel holds "To check" and Following only, and is called Checks and following. A note of your own can be 4,000 characters with line breaks (Shift+Enter); the box grows as you type. The panel is 480px wide, was 380px. Notes cut before this stay cut.
 - Files: [ChatPanel.tsx](src/features/checks/ui/ChatPanel.tsx), [ChatPanelButton.tsx](src/features/checks/ui/ChatPanelButton.tsx), [ChecksSection.tsx](src/features/checks/ui/ChecksSection.tsx), [checkItems.ts](src/features/checks/model/checkItems.ts), [SessionPane.tsx](src/features/sessions/ui/SessionPane.tsx)
-- Verified: VERIFIED | manual: add a long note with a line break; the panel in a narrow window
+- Verified: tsc ✅ vitest ✅ (same run as the entry above) | manual: add a long note with a line break; the panel in a narrow window
 - Commit: this commit
 
 ## 2026-12-30 09:10 IST — Panel blur, glass on the side panels; Glass by area removed (L-599, L-483)
@@ -23,7 +31,7 @@ Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last comm
 - Why: the pull request, issue, build, task and Ask panels had no blur; menus and panels need different amounts; Glass by area added layers for little gain.
 - What: "Panel blur" (0 to 48px) in Settings → Appearance → Glass & menus sets the blur behind side panels; Menu backdrop blur is unchanged. Those five panels get the shared glass with a slight dark tint. A panel lying over a chat keeps the normal 24px. The task panel slides without fading, since a fade switches the blur off. Glass by area / by screen is gone, with its saved settings; Glass strength covers the whole window.
 - Files: [GlassBackdrop.tsx](src/app/shell/GlassBackdrop.tsx), [index.css](src/styles/index.css), [appearance.ts](src/features/settings/model/appearance.ts), [SettingsView.tsx](src/features/settings/ui/SettingsView.tsx), [LinkedPanelFrame.tsx](src/features/inbox/ui/LinkedPanelFrame.tsx), [InboxDiscussionPanel.tsx](src/features/inbox/ui/InboxDiscussionPanel.tsx), [TaskPeekPane.tsx](src/features/tasks/ui/TaskPeekPane.tsx), [SessionPanel.tsx](src/features/sessions/ui/SessionPanel.tsx)
-- Verified: VERIFIED | manual: the five panels at Panel blur 0, 24 and 48; a menu while Panel blur is 0; the task panel opening and closing
+- Verified: tsc ✅ vitest ✅ (same run as the entry above) | manual: the five panels at Panel blur 0, 24 and 48; a menu while Panel blur is 0; the task panel opening and closing
 - Commit: this commit
 
 ## 2026-12-29 22:26 IST — Following opens inside Hari, shows drafts, and finds more pull requests (L-589)

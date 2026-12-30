@@ -6,6 +6,7 @@ import {
   parseFinishedSchedule,
   promptPreview,
   scheduleProjectPath,
+  upcomingFor,
   type ScheduledPrompt,
 } from "./scheduledPrompts";
 
@@ -28,6 +29,19 @@ describe("scheduled prompts", () => {
     expect(formatRunAt(new Date(2026, 11, 11, 3, 0).getTime(), now)).toMatch(/^Tomorrow /);
     expect(formatRunAt(new Date(2026, 11, 9, 23, 0).getTime(), now)).toMatch(/^Yesterday /);
     expect(formatRunAt(new Date(2026, 11, 14, 9, 0).getTime(), now)).not.toMatch(/^(Today|Tomorrow|Yesterday)/);
+  });
+
+  it("shows a chat what is still to be sent in it, or in its project", () => {
+    const rows: ScheduledPrompt[] = [
+      { ...base, id: "later", sessionId: "s1", runAt: 9 },
+      { ...base, id: "here", sessionId: "s1", runAt: 5 },
+      { ...base, id: "sent", sessionId: "s1", status: "sent" },
+      { ...base, id: "new-chat", runAt: 1 },
+      { ...base, id: "other", projectId: encodeURIComponent("E:/code/other"), runAt: 1 },
+    ];
+    const chat = { id: "s1", cwd: "E:/code/app" };
+    expect(upcomingFor(rows, chat, "session").map((item) => item.id)).toEqual(["here", "later"]);
+    expect(upcomingFor(rows, chat, "project").map((item) => item.id)).toEqual(["new-chat", "here", "later"]);
   });
 
   it("lists waiting ones soonest first, then finished ones newest first", () => {

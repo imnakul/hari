@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { projectName } from "../../../shared/lib/paths";
 import { Modal } from "../../../shared/ui/Modal";
 import { Popover } from "../../../shared/ui/Popover";
@@ -7,10 +7,12 @@ import {
   parseLocalDateTime,
   toLocalDateTime,
 } from "../../../shared/ui/DateTimePicker";
-import { ChevronDown } from "../../../shared/ui/icons";
+import { ChevronDown, Loader, Paperclip } from "../../../shared/ui/icons";
 import { mobileProjectId } from "../../mobile/model/mobileWorkspace";
 import { loadRecents } from "../../projects/model/recents";
 import { SearchableProjectPicker } from "../../projects/ui/SearchableProjectPicker";
+import { quickLaunchAttachments } from "../../quick-composer/model/quickAttachments";
+import { useQuickAttachments } from "../../quick-composer/ui/useQuickAttachments";
 import {
   selectedProviderAccountId,
   supportsAccountProfiles,
@@ -21,9 +23,12 @@ import {
 } from "../../sessions/data/sessionStore";
 import {
   HARNESSES,
+  HARNESS_LABEL,
+  harnessSupportsAttachments,
   newDefaultSession,
   type HarnessId,
 } from "../../sessions/model/session";
+import { AttachmentChip } from "../../sessions/ui/AttachmentChip";
 import { ModelPicker } from "../../sessions/ui/ModelPicker";
 import {
   saveScheduledPrompt,
@@ -44,6 +49,9 @@ type Draft = {
   text: string;
 };
 
+/** The chat a new schedule starts out set to send in. */
+export type ScheduleTarget = { id: string; title: string };
+
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "error"; message: string };
 
 const FIELD_LABEL = "text-[11px] font-medium text-content/55";
@@ -62,9 +70,17 @@ function modelFor(cwd: string): Pick<Draft, "harness" | "model" | "modelSettings
   return { harness: session.harness, model: session.model, modelSettings: session.modelSettings ?? {} };
 }
 
-function draftFrom(schedule: ScheduledPrompt | null, cwd: string): Draft {
+function draftFrom(schedule: ScheduledPrompt | null, cwd: string, target?: ScheduleTarget): Draft {
   if (!schedule) {
-    return { id: crypto.randomUUID(), cwd, ...modelFor(cwd), when: defaultWhen(), text: "" };
+    return {
+      id: crypto.randomUUID(),
+      cwd,
+      sessionId: target?.id,
+      sessionTitle: target?.title,
+      ...modelFor(cwd),
+      when: defaultWhen(),
+      text: "",
+    };
   }
   const path = scheduleProjectPath(schedule.projectId);
   const harness = HARNESSES.find((id) => id === schedule.harness);
@@ -89,15 +105,18 @@ function draftFrom(schedule: ScheduledPrompt | null, cwd: string): Draft {
 export function ScheduledPromptForm({
   schedule,
   initialCwd,
+  initialTarget,
   onClose,
 }: {
   schedule: ScheduledPrompt | null;
   initialCwd: string;
+  initialTarget?: ScheduleTarget;
   onClose: () => void;
 }): JSX.Element {
-  const [draft, setDraft] = useState(() => draftFrom(schedule, initialCwd));
+  const [draft, setDraft] = useState(() => draftFrom(schedule, initialCwd, initialTarget));
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [targetOpen, setTargetOpen] = useState(false);
   const targetButton = useRef<HTMLButtonElement>(null);
   const update = (patch: Partial<Draft>) => {
@@ -125,16 +144,29 @@ export function ScheduledPromptForm({
     };
   }, [draft.cwd]);
 
+  const harness = draft.sessionId
+    ? (sessions.find((row) => row.id === draft.sessionId)?.harness ?? null)
+    : draft.harness;
+  const takesFiles = !harness || harnessSupportsAttachments(harness);
+  const attachments = useQuickAttachments(
+    takesFiles,
+    useCallback((message: string | null) => setFileError(message), []),
+    schedule?.files ?? [],
+    false,
+  );
+
   const account = supportsAccountProfiles(draft.harness)
     ? (draft.providerAccountId ?? selectedProviderAccountId(draft.harness, draft.cwd))
     : undefined;
 
   const submit = async () => {
-    if (save.kind === "saving") return;
+    if (save.kind === "saving" || attachments.loading) return;
     const text = draft.text.trim();
     const date = parseLocalDateTime(draft.when);
     if (!draft.cwd) return setSave({ kind: "error", message: "Choose a project." });
     if (!text) return setSave({ kind: "error", message: "Write the prompt to send." });
+    if (harness && !takesFiles && attachments.files.length > 0)
+      return setSave({ kind: "error", message: `${HARNESS_LABEL[harness]} can't take files. Remove them first.` });
     if (!date) return setSave({ kind: "error", message: "Choose a valid date and time." });
     if (date.getTime() <= Date.now())
       return setSave({ kind: "error", message: "Choose a date and time in the future." });
@@ -146,6 +178,7 @@ export function ScheduledPromptForm({
         projectId: mobileProjectId(draft.cwd),
         projectName: projectName(draft.cwd),
         text,
+        files: quickLaunchAttachments(attachments.files).map((file) => ({ ...file, path: file.path! })),
         ...(draft.sessionId
           ? { sessionId: draft.sessionId, sessionTitle: draft.sessionTitle }
           : {
@@ -167,6 +200,9 @@ export function ScheduledPromptForm({
       <form
         noValidate
         className="flex flex-col gap-4 px-4 pb-4 pt-3"
+        onDragOver={attachments.onDragOver}
+        onDragLeave={attachments.onDragLeave}
+        onDrop={attachments.onDrop}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
@@ -265,9 +301,46 @@ export function ScheduledPromptForm({
             maxLength={100_000}
             placeholder="What should run at the set time?"
             onChange={(event) => update({ text: event.target.value })}
-            className="min-h-24 resize-y rounded-md border border-content/10 bg-content/[0.03] px-3 py-2 text-[13px] text-content backdrop-blur-sm placeholder:text-content/35 focus:border-content/25 focus:outline-none"
+            onPaste={attachments.onPaste}
+            className={`min-h-24 resize-y rounded-md border bg-content/[0.03] px-3 py-2 text-[13px] text-content backdrop-blur-sm placeholder:text-content/35 focus:outline-none ${
+              attachments.dragging ? "border-accent" : "border-content/10 focus:border-content/25"
+            }`}
           />
         </label>
+        <div className="flex flex-col gap-1.5">
+          <span className={FIELD_LABEL}>Files</span>
+          <div className="flex max-h-32 flex-wrap items-center gap-1.5 overflow-y-auto">
+            {attachments.files.map((file) => (
+              <AttachmentChip
+                key={file.id}
+                attachment={file}
+                onRemove={() => {
+                  attachments.remove(file.id);
+                  setFileError(null);
+                }}
+              />
+            ))}
+            <button
+              type="button"
+              disabled={!takesFiles || attachments.loading}
+              title={takesFiles ? "Attach images or documents" : "This provider can't take files"}
+              onClick={() => void attachments.chooseFiles()}
+              className={`${CHIP} disabled:pointer-events-none disabled:opacity-50`}
+            >
+              {attachments.loading ? (
+                <Loader aria-hidden className="size-3.5 motion-safe:animate-spin" strokeWidth={1.75} />
+              ) : (
+                <Paperclip aria-hidden className="size-3.5" strokeWidth={1.75} />
+              )}
+              {attachments.loading ? "Attaching…" : "Attach"}
+            </button>
+          </div>
+          {fileError ? (
+            <p role="alert" className="text-xs text-red-400">
+              {fileError}
+            </p>
+          ) : null}
+        </div>
         <div className="flex flex-col gap-1.5">
           <span className={FIELD_LABEL}>When</span>
           <DateTimePicker
@@ -294,7 +367,7 @@ export function ScheduledPromptForm({
           </button>
           <button
             type="submit"
-            disabled={save.kind === "saving"}
+            disabled={save.kind === "saving" || attachments.loading}
             className="rounded-md bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white transition-[transform,opacity] duration-100 hover:opacity-90 active:scale-[0.97] disabled:opacity-50"
           >
             {save.kind === "saving" ? "Saving…" : schedule ? "Save" : "Schedule"}

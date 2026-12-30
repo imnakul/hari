@@ -1,6 +1,6 @@
 import { useRef, useState, type JSX } from "react";
 import { Popover } from "../../../shared/ui/Popover";
-import { Clock, Pencil, Plus, Trash2 } from "../../../shared/ui/icons";
+import { Clock, Paperclip, Pencil, Plus, Trash2 } from "../../../shared/ui/icons";
 import { loadRecents } from "../../projects/model/recents";
 import { useScheduledPrompts } from "../hooks/useScheduledPrompts";
 import {
@@ -20,7 +20,7 @@ const ROW_ACTION =
 
 type Editing = { kind: "closed" } | { kind: "open"; schedule: ScheduledPrompt | null };
 
-function ScheduleRow({
+export function ScheduleRow({
   schedule,
   onEdit,
 }: {
@@ -31,6 +31,7 @@ function ScheduleRow({
   const [error, setError] = useState<string | null>(null);
   const waiting = schedule.status === "waiting";
   const failed = schedule.status === "failed";
+  const files = schedule.files ?? [];
   const remove = () => {
     if (deleting) return;
     setDeleting(true);
@@ -57,6 +58,17 @@ function ScheduleRow({
         <p className="mt-0.5 truncate text-[11px] text-content/45">
           {schedule.projectName} · {schedule.sessionTitle ?? "New chat"}
         </p>
+        {files.length > 0 ? (
+          <p
+            className="mt-0.5 flex items-center gap-1 text-[11px] text-content/45"
+            title={files.map((file) => file.name).join("\n")}
+          >
+            <Paperclip aria-hidden className="size-3 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">
+              {files.length === 1 ? files[0].name : `${files.length} files`}
+            </span>
+          </p>
+        ) : null}
         {failed && schedule.error ? (
           <p className="mt-1 text-[11.5px] text-red-400/90">{schedule.error}</p>
         ) : null}

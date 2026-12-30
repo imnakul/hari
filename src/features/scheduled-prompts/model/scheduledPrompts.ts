@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
+import { sameProjectPath } from "../../projects/model/recents";
 
 /**
  * Fork (L-494): prompts set to run later, made here or on the phone. The
@@ -11,6 +12,16 @@ export const SCHEDULES_CHANGED = "hari:scheduled-prompts-changed";
 export const SCHEDULE_FINISHED = "hari:scheduled-prompt-finished";
 
 const ScheduleStatusSchema = z.enum(["waiting", "running", "sent", "failed"]);
+
+/** A file sent with the prompt, kept as its path on this computer. */
+const ScheduleFileSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  mimeType: z.string(),
+  kind: z.enum(["image", "audio", "file"]),
+  size: z.number(),
+  path: z.string(),
+});
 
 export const ScheduledPromptSchema = z.object({
   id: z.string(),
@@ -25,6 +36,7 @@ export const ScheduledPromptSchema = z.object({
   modelSettings: z.record(z.string(), z.string()).optional(),
   runtimeMode: z.string().optional(),
   text: z.string(),
+  files: z.array(ScheduleFileSchema).optional(),
   createdOn: z.string(),
   status: ScheduleStatusSchema,
   error: z.string().optional(),
@@ -52,6 +64,7 @@ export type ScheduleInput = Pick<
   | "modelSettings"
   | "runtimeMode"
   | "text"
+  | "files"
 >;
 
 export async function listScheduledPrompts(): Promise<ScheduledPrompt[]> {
@@ -125,6 +138,20 @@ export function orderSchedules(
     .filter((item) => item.status === "sent" || item.status === "failed")
     .sort((a, b) => (b.finishedAt ?? b.runAt) - (a.finishedAt ?? a.runAt));
   return [...open, ...done];
+}
+
+/** Those still to be sent, soonest first: into one chat, or anywhere in its project. */
+export function upcomingFor(
+  schedules: readonly ScheduledPrompt[],
+  chat: { id: string; cwd: string },
+  scope: "session" | "project",
+): ScheduledPrompt[] {
+  return orderSchedules(schedules).filter(
+    (item) =>
+      (item.status === "waiting" || item.status === "running") &&
+      (item.sessionId === chat.id ||
+        (scope === "project" && sameProjectPath(scheduleProjectPath(item.projectId), chat.cwd))),
+  );
 }
 
 export const STATUS_LABEL: Record<ScheduleStatus, string> = {

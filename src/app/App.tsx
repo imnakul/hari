@@ -49,6 +49,7 @@ import { resumeInAside } from "../features/aside-link/model/asideResume";
 import { setAsideSendProblem } from "../features/aside-link/model/asideSendState";
 import { mobileAccountChoice } from "../features/mobile/model/mobileProviderAccounts";
 import { hasMobileAttachments, mobileAttachments } from "../features/mobile/model/mobileAttachments";
+import { scheduledFiles } from "../features/scheduled-prompts/model/scheduledFiles";
 import {
   applyMobileChoice,
   mobileWorkspaceChoice,
@@ -12652,7 +12653,11 @@ function Workspace({
         const existing = sessionsRef.current.find(current => current.id === id) ?? await getSession(id);
         if (existing?.blocks.some(block => block.appRequestId === commandId)) return { sessionId: id };
         // Staged before the session exists, so a bad file leaves nothing behind.
-        const attachments = await mobileAttachments(params.attachments);
+        const attachments = [
+          ...(await mobileAttachments(params.attachments)),
+          // Fork (L-494): files kept with a scheduled prompt.
+          ...(await scheduledFiles(params.scheduledFiles)),
+        ];
         const session = existing ?? (chat
           ? { ...applyMobileChoice(mobileNewSession("~", sessionDefaults?.runtimeMode), params), cwd }
           : {
@@ -12819,7 +12824,11 @@ function Workspace({
         return { sessionId: session.id };
       if (session.queuedMessages?.some((message) => message.id === commandId))
         return { sessionId: session.id, ...(sakha ? {} : { queued: commandId }) };
-      const attachments = await mobileAttachments(params.attachments);
+      const attachments = [
+        ...(await mobileAttachments(params.attachments)),
+        // Fork (L-494): files kept with a scheduled prompt.
+        ...(await scheduledFiles(params.scheduledFiles)),
+      ];
       // Mid-turn it steers or queues, as a message typed in the composer would.
       if (!submitSessionRef.current(session.id, text, attachments, { appRequestId: commandId, followsUp: true }))
         throw new Error("Desktop could not accept the message. Wait for the current turn to finish and try again.");

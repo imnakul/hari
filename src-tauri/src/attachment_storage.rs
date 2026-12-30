@@ -104,7 +104,12 @@ pub async fn attachment_storage_scan(app: AppHandle) -> Result<AttachmentStorage
         let roots = roots(app)?;
         let store = app.state::<SessionStore>();
         let rows = store.read(read_session_rows)?;
-        Ok(scan(&roots, rows))
+        let mut result = scan(&roots, rows);
+        let scheduled = store.read(scheduled_names)?;
+        result
+            .files
+            .retain(|file| !is_scheduled(&scheduled, &file.path));
+        Ok(result)
     })
     .await
 }
@@ -117,10 +122,35 @@ pub async fn attachment_storage_delete(
     if paths.len() > MAX_DELETE {
         return Err(format!("Too many files at once (maximum {MAX_DELETE})."));
     }
-    let roots = roots(&app)?;
-    tauri::async_runtime::spawn_blocking(move || Ok(delete(&roots, &paths)))
-        .await
-        .map_err(|e| e.to_string())?
+    crate::background_work::store(app, move |app| {
+        let roots = roots(app)?;
+        let scheduled = app.state::<SessionStore>().read(scheduled_names)?;
+        let (kept, paths): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|path| is_scheduled(&scheduled, path));
+        let mut result = delete(&roots, &paths);
+        result
+            .failed
+            .extend(kept.into_iter().map(|path| DeleteFailure {
+                path,
+                message: "A scheduled prompt still needs this file".into(),
+            }));
+        Ok(result)
+    })
+    .await
+}
+
+/// Fork (L-494): pasted files a scheduled prompt has yet to send. No chat
+/// points at them, so they would look unused.
+fn scheduled_names(conn: &rusqlite::Connection) -> Result<HashSet<String>, String> {
+    Ok(crate::scheduled_prompts::waiting_file_paths(conn)?
+        .iter()
+        .filter_map(|path| pasted_name(path))
+        .collect())
+}
+
+fn is_scheduled(names: &HashSet<String>, path: &str) -> bool {
+    pasted_name(path).is_some_and(|name| names.contains(&name))
 }
 
 fn read_session_rows(conn: &rusqlite::Connection) -> Result<Vec<SessionRow>, String> {
@@ -421,6 +451,17 @@ mod tests {
             Some("1-2-a.png".into())
         );
         assert_eq!(pasted_name("/repo/src/a.png"), None);
+    }
+
+    #[test]
+    fn files_of_a_waiting_schedule_are_recognised() {
+        let names = HashSet::from(["1-2-shot.png".to_string()]);
+        assert!(is_scheduled(
+            &names,
+            r"C:\Temp\hari-attachments\1-2-Shot.png"
+        ));
+        assert!(!is_scheduled(&names, "/tmp/hari-attachments/1-3-a.png"));
+        assert!(!is_scheduled(&names, "/repo/1-2-shot.png"));
     }
 
     #[test]

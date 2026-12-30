@@ -12,8 +12,21 @@ vi.stubGlobal("localStorage", {
   removeItem: (key: string) => void values.delete(key),
 });
 
-const store = vi.hoisted(() => ({ rows: [] as Task[] }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({ repo: "me/app", items: [] })) }));
+const store = vi.hoisted(() => ({ rows: [] as Task[], schedules: [] as unknown[], saved: [] as unknown[] }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string, args?: { schedule?: Record<string, unknown> }) => {
+    if (command === "scheduled_prompt_list") return store.schedules;
+    if (command === "scheduled_prompt_save") {
+      store.saved.push(args?.schedule);
+      return { ...schedule("saved"), ...args?.schedule };
+    }
+    if (command === "session_list_by_project") return [];
+    return { repo: "me/app", items: [] };
+  }),
+}));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({ onDragDropEvent: async () => () => undefined }),
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => undefined) }));
 vi.mock("../../tasks/tasks", async (original) => ({
   ...(await original<typeof import("../../tasks/tasks")>()),
@@ -55,6 +68,21 @@ function task(id: string, over: Partial<Task> = {}): Task {
   } as unknown as Task;
 }
 
+function schedule(id: string, over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    runAt: Date.now() + 3_600_000,
+    projectId: encodeURIComponent("C:/app"),
+    projectName: "app",
+    text: id,
+    createdOn: "desktop",
+    status: "waiting",
+    createdAt: 1,
+    updatedAt: 1,
+    ...over,
+  };
+}
+
 const { ChatPanelButton } = await import("./ChatPanelButton");
 const { follow, patchFollowed, unfollow } = await import("../../following/model/followStore");
 const { takeCheckReply } = await import("../model/checkReply");
@@ -63,6 +91,8 @@ let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   values.clear();
+  store.schedules = [];
+  store.saved = [];
   store.rows = [
     task("Real task"),
     task("Open the menu", { tags: ["to-check"] }),
@@ -90,7 +120,7 @@ async function click(element: HTMLElement | null | undefined): Promise<void> {
 }
 async function open(): Promise<void> {
   await act(async () =>
-    root.render(createElement(ChatPanelButton, { chat: { id: "s1", cwd: "C:/app" } })),
+    root.render(createElement(ChatPanelButton, { chat: { id: "s1", cwd: "C:/app", title: "My chat", started: true } })),
   );
   await flush();
   await click(container.querySelector<HTMLElement>("button"));
@@ -181,6 +211,63 @@ it("keeps a long note whole, with its line breaks", async () => {
   expect((await addOwnNote({ id: "s1", cwd: "C:/app" }, " Short ")).body).toBe("");
   await open();
   expect(byLabel("To check")!.textContent).toContain(long);
+});
+
+const plan = {
+  id: "f1",
+  name: "plan.pdf",
+  mimeType: "application/pdf",
+  kind: "file",
+  size: 12,
+  path: "C:/docs/plan.pdf",
+};
+
+it("lists this chat's scheduled prompts with their files, and the project's", async () => {
+  store.schedules = [
+    schedule("Run the tests", { sessionId: "s1", files: [plan] }),
+    schedule("Another chat", { sessionId: "s2" }),
+    schedule("Already sent", { sessionId: "s1", status: "sent" }),
+  ];
+  await open();
+  const section = byLabel("Scheduled")!;
+  expect(section.textContent).toContain("Run the tests");
+  expect(section.textContent).toContain("plan.pdf");
+  expect(section.textContent).not.toContain("Another chat");
+  expect(section.textContent).not.toContain("Already sent");
+  await click(byText("Project"));
+  expect(byLabel("Scheduled")!.textContent).toContain("Another chat");
+});
+
+it("schedules into this chat, in a form that outlives the panel", async () => {
+  await open();
+  await click(byText("Schedule"));
+  expect(byLabel("Scheduled")).toBeNull();
+  const form = document.querySelector('[role="dialog"]')!;
+  expect(form.textContent).toContain("My chat");
+  const box = form.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Check the build");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(form.querySelector<HTMLElement>('button[type="submit"]'));
+  expect(store.saved).toMatchObject([{ sessionId: "s1", text: "Check the build", files: [] }]);
+});
+
+it("keeps a schedule's files when it is edited, and can take them off", async () => {
+  store.schedules = [schedule("Run the tests", { sessionId: "s1", files: [plan] })];
+  await open();
+  const edit = async (): Promise<Element> => {
+    await click(byLabel("Scheduled")!.querySelector<HTMLElement>('button[aria-label^="Edit"]'));
+    return document.querySelector('[role="dialog"]')!;
+  };
+  let form = await edit();
+  await click(form.querySelector<HTMLElement>('button[type="submit"]'));
+  expect(store.saved).toMatchObject([{ files: [plan] }]);
+  await click(container.querySelector<HTMLElement>("button"));
+  form = await edit();
+  await click(form.querySelector<HTMLElement>('button[aria-label*="plan.pdf"]'));
+  await click(form.querySelector<HTMLElement>('button[type="submit"]'));
+  expect(store.saved[1]).toMatchObject({ files: [] });
 });
 
 it("shows a loader on the button while this chat's followed work runs", async () => {

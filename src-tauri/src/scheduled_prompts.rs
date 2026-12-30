@@ -42,6 +42,11 @@ const LATE_ERROR: &str = "The computer was off or asleep at the set time";
 
 /// Set once a window listens for runs; nothing is claimed before, so a
 /// schedule due during startup waits for the window instead of failing.
+/// As the composer allows for one message.
+const FILES_MAX: usize = 20;
+/// Paths on this computer, so only a schedule may send them: the phone's own
+/// requests have this parameter removed (`mobile_access.rs`).
+pub(crate) const FILES_PARAM: &str = "scheduledFiles";
 static READY: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -62,6 +67,18 @@ impl Status {
             Status::Failed => "failed",
         }
     }
+}
+
+/// A file sent with the prompt, kept as its path on this computer.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleFile {
+    id: String,
+    name: String,
+    mime_type: String,
+    kind: String,
+    size: u64,
+    path: String,
 }
 
 /// What either side can set. Status and results belong to the computer.
@@ -88,6 +105,10 @@ pub struct ScheduleInput {
     #[serde(default)]
     runtime_mode: Option<String>,
     text: String,
+    /// Left out by the phone, which can't choose files on the computer: the
+    /// ones already there stay.
+    #[serde(default)]
+    files: Option<Vec<ScheduleFile>>,
     #[serde(default)]
     created_on: Option<String>,
 }
@@ -114,6 +135,8 @@ pub struct ScheduledPrompt {
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime_mode: Option<String>,
     text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    files: Vec<ScheduleFile>,
     created_on: String,
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,6 +192,21 @@ fn validate(input: ScheduleInput, now: i64) -> Result<ScheduledPrompt, String> {
     if text.is_empty() || text.chars().count() > TEXT_MAX {
         return Err("Enter a prompt under 100,000 characters".into());
     }
+    let files = input.files.unwrap_or_default();
+    if files.len() > FILES_MAX {
+        return Err(format!("Attach up to {FILES_MAX} files"));
+    }
+    if files.iter().any(|file| {
+        file.path.trim().is_empty()
+            || file.name.is_empty()
+            || file.path.len() > 4_096
+            || file.name.len() > 1_024
+            || file.id.len() > 256
+            || file.mime_type.len() > 256
+            || !["image", "audio", "file"].contains(&file.kind.as_str())
+    }) {
+        return Err("A file could not be attached".into());
+    }
     let model_settings = input.model_settings.map(|settings| {
         settings
             .into_iter()
@@ -195,6 +233,7 @@ fn validate(input: ScheduleInput, now: i64) -> Result<ScheduledPrompt, String> {
         model_settings,
         runtime_mode: optional(input.runtime_mode, 32),
         text,
+        files,
         created_on: created_on.into(),
         status: Status::Waiting,
         error: None,
@@ -249,6 +288,7 @@ fn list(conn: &Connection) -> Result<Vec<ScheduledPrompt>, String> {
 
 /// Adds a schedule or changes one still waiting.
 fn save(conn: &mut Connection, input: ScheduleInput, now: i64) -> Result<ScheduledPrompt, String> {
+    let keeps_files = input.files.is_none();
     let mut prompt = validate(input, now)?;
     let tx = conn.transaction().map_err(|error| error.to_string())?;
     match get(&tx, &prompt.id)? {
@@ -258,6 +298,9 @@ fn save(conn: &mut Connection, input: ScheduleInput, now: i64) -> Result<Schedul
         Some(existing) => {
             prompt.created_at = existing.created_at;
             prompt.created_on = existing.created_on;
+            if keeps_files {
+                prompt.files = existing.files;
+            }
         }
         None => {
             let waiting: i64 = tx
@@ -278,6 +321,16 @@ fn save(conn: &mut Connection, input: ScheduleInput, now: i64) -> Result<Schedul
     put(&tx, &prompt)?;
     tx.commit().map_err(|error| error.to_string())?;
     Ok(prompt)
+}
+
+/// Paths of the files that prompts still to be sent will need.
+pub(crate) fn waiting_file_paths(conn: &Connection) -> Result<Vec<String>, String> {
+    Ok(list(conn)?
+        .into_iter()
+        .filter(|prompt| matches!(prompt.status, Status::Waiting | Status::Running))
+        .flat_map(|prompt| prompt.files)
+        .map(|file| file.path)
+        .collect())
 }
 
 fn delete(conn: &Connection, id: &str) -> Result<(), String> {
@@ -446,6 +499,9 @@ fn with_store<T>(
 fn run_params(prompt: &ScheduledPrompt) -> Value {
     let mut params = Map::new();
     params.insert("text".into(), json!(prompt.text));
+    if !prompt.files.is_empty() {
+        params.insert(FILES_PARAM.into(), json!(prompt.files));
+    }
     match &prompt.session_id {
         Some(session) => {
             params.insert("conversationId".into(), json!(session));
@@ -569,8 +625,13 @@ pub(crate) fn handles(method: &str) -> bool {
     METHODS.contains(&method)
 }
 
+/// A schedule sent by the phone. It can't name files on this computer.
 fn input(value: &Value) -> Result<ScheduleInput, String> {
-    serde_json::from_value(value.clone()).map_err(|_| "Invalid schedule".to_string())
+    let mut value = value.clone();
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("files");
+    }
+    serde_json::from_value(value).map_err(|_| "Invalid schedule".to_string())
 }
 
 /// The phone's requests (Hari). `schedules.run` is the phone's alarm: it may
@@ -705,6 +766,54 @@ mod tests {
         empty.text = "   ".into();
         assert!(save(&mut conn, empty, 1_000).is_err());
         assert_eq!(list(&conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn files_are_kept_sent_and_never_taken_from_the_phone() {
+        let file = json!({
+            "id": "f1", "name": "plan.pdf", "mimeType": "application/pdf",
+            "kind": "file", "size": 12, "path": "C:/docs/plan.pdf",
+        });
+        let mut conn = conn();
+        let mut first = input("a", 2_000);
+        first.files = Some(vec![serde_json::from_value(file.clone()).unwrap()]);
+        let saved = save(&mut conn, first, 1_000).unwrap();
+        assert_eq!(run_params(&saved)[FILES_PARAM], json!([file.clone()]));
+        assert_eq!(waiting_file_paths(&conn).unwrap(), ["C:/docs/plan.pdf"]);
+
+        // The phone's edit names other files; they are dropped, ours stay.
+        let phone = json!({
+            "id": "a", "runAt": 3_000, "projectId": "project-1", "text": "Later",
+            "files": [{ "id": "x", "name": "x", "mimeType": "x", "kind": "file",
+                        "size": 1, "path": "C:/secret.txt" }],
+        });
+        let edited = save(&mut conn, super::input(&phone).unwrap(), 1_500).unwrap();
+        assert_eq!(edited.text, "Later");
+        assert_eq!(edited.files, saved.files);
+
+        let mut removed = input("a", 3_000);
+        removed.files = Some(Vec::new());
+        let removed = save(&mut conn, removed, 1_600).unwrap();
+        assert!(removed.files.is_empty());
+        assert!(run_params(&removed).get(FILES_PARAM).is_none());
+
+        let mut bad = input("b", 2_000);
+        bad.files = Some(vec![ScheduleFile {
+            path: " ".into(),
+            ..saved.files[0].clone()
+        }]);
+        assert!(save(&mut conn, bad, 1_000).is_err());
+        let mut many = input("c", 2_000);
+        many.files = Some(vec![saved.files[0].clone(); FILES_MAX + 1]);
+        assert!(save(&mut conn, many, 1_000).is_err());
+
+        let mut sent = input("d", 2_000);
+        sent.files = Some(saved.files);
+        save(&mut conn, sent, 1_000).unwrap();
+        take_due(&mut conn, 2_000).unwrap();
+        assert_eq!(waiting_file_paths(&conn).unwrap().len(), 1);
+        finish(&conn, "d", &Ok(None), 2_100).unwrap();
+        assert!(waiting_file_paths(&conn).unwrap().is_empty());
     }
 
     #[test]

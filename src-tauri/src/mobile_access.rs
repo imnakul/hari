@@ -1088,6 +1088,10 @@ async fn handle(
         if method == "session.start" {
             params["sessionId"] = json!(session_id(&command_id));
         }
+        // Fork (L-494): only a schedule may name files on this computer.
+        if let Some(fields) = params.as_object_mut() {
+            fields.remove(crate::scheduled_prompts::FILES_PARAM);
+        }
         let (send, receive) = oneshot::channel();
         inner.pending.insert(
             id.clone(),

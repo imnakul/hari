@@ -2,6 +2,8 @@ import type { ReactElement, RefObject } from "react";
 import { storedChoice } from "../../../shared/lib/storedChoice";
 import { SegmentedSwitch, type SegmentedOption } from "../../../shared/ui/SegmentedSwitch";
 import { FollowingSection } from "../../following/ui/FollowingSection";
+import type { ScheduledPrompt } from "../../scheduled-prompts/model/scheduledPrompts";
+import { ScheduledSection } from "../../scheduled-prompts/ui/ScheduledSection";
 import type { LiveList } from "../../sessions/ui/useLiveList";
 import type { Task } from "../../tasks/tasks";
 import type { ChecksScope } from "../model/checkItems";
@@ -20,17 +22,20 @@ export const panelScope = storedChoice(
   "session",
 );
 
-/** Fork (L-588): things to check and followed work, above the composer. Tasks are in the Session overview. */
+/** Fork (L-588): things to check, scheduled prompts and followed work, above the composer. Tasks are in the Session overview. */
 export function ChatPanel({
   chat,
   tasks,
   cancelEdit,
+  onSchedule,
   onClose,
 }: {
   chat: Chat;
   tasks: LiveList<Task>;
   /** See `ChecksSection`. */
   cancelEdit: RefObject<(() => void) | null>;
+  /** Opens the schedule form, for a new one when null. */
+  onSchedule: (schedule: ScheduledPrompt | null) => void;
   onClose: () => void;
 }): ReactElement {
   const scope = panelScope.use();
@@ -55,6 +60,8 @@ export function ChatPanel({
           cancelEdit={cancelEdit}
           onLeave={onClose}
         />
+        <div aria-hidden className="mx-3 h-px bg-stroke" />
+        <ScheduledSection chat={chat} scope={scope} onEdit={onSchedule} />
         <div aria-hidden className="mx-3 h-px bg-stroke" />
         <FollowingSection chat={chat} scope={scope} onLeave={onClose} />
       </div>

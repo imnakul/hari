@@ -49,6 +49,9 @@ export function useFileDrop({
     const overTarget = (x: number, y: number) => {
       const root = dropRoot();
       if (!root) return false;
+      // Fork (L-494): a dialog over the chat takes the drop, not the composer behind it.
+      const dialog = document.querySelector('[aria-modal="true"]');
+      if (dialog && !dialog.contains(root)) return false;
       const rect = root.getBoundingClientRect();
       return (
         x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
