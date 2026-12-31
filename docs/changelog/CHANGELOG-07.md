@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-31 18:10 IST — Followed pull requests wake the chat; diff notes together (L-608, L-609)
+- Type: feature
+- Why: a failed check, a conflict or a review comment only alerted the user, who had to pass it on; and each diff comment went to the chat on its own.
+- What: with "Fix followed pull requests" on (Settings → Chat, or the wrench in Following), the chat that follows a pull request is woken, fixes it, commits and pushes. It stops after 3 tries in a row or 5 rounds of comments, never merges, and listens only to people with write access and review apps. Off at first. In diffs, Add note collects comments across files; "N notes" adds them to the chat together.
+- Files: [followFix.ts](src/features/following/model/followFix.ts), [followWake.ts](src/features/following/model/followWake.ts), [followCheck.ts](src/features/following/model/followCheck.ts), [follow.rs](src-tauri/src/follow.rs), [App.tsx](src/app/App.tsx), [diffNotes.ts](src/features/source-control/model/diffNotes.ts), [DiffNotesButton.tsx](src/features/source-control/ui/DiffNotesButton.tsx); spec [pr-wakeup-and-diff-notes.md](docs/specs/pr-wakeup-and-diff-notes.md)
+- Verified: tsc ✅ vitest 9602 of 9607 ✅ (FileEditorCrlfGit and iconCatalog timed out in the full run while Rust compiled; both pass alone) | cargo fmt ✅, cargo test 1226 of 1240 ✅ (the 14 others, in codex_sakha_store and skills::manage, need folder links, which this session's processes may not open: Windows error 448, same with a plain Node script; rerun in a normal terminal) | GitHub query tried on a real pull request | manual: see the spec checklist
+- Commit: not committed yet
+
 ## 2026-12-30 23:38 IST — Empty chat: the pixel picture runs on behind the Session overview (L-607)
 - Type: fix
 - Why: with the panel open beside a narrowed chat, the picture stopped in a hard line and left a blank block above the panel.
