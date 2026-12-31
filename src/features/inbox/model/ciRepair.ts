@@ -17,7 +17,7 @@ export type CiRepairEvidence = GithubPrCheck & {
 
 const MAX_PROMPT_CHARS = 12_000;
 const MAX_CHECK_LIST_CHARS = 3_000;
-const EVIDENCE_SEPARATOR = "\n\nCI evidence:\n";
+export const EVIDENCE_SEPARATOR = "\n\nCI evidence:\n";
 
 /** The budget is soft: instructions and selected checks must survive compaction. */
 export function compactCiRepairContext(

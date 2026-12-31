@@ -14,11 +14,15 @@ import {
   type FollowStatus,
   type FollowTarget,
 } from "./followItem";
-import { autoFollow, follow, patchFollowed, unfollow } from "./followStore";
+import { afterWake, decideFix, gaveUp, isFixOn, type FollowWake, type WakeResult } from "./followFix";
+import { autoFollow, fixFollowed, follow, followedItems, patchFollowed, unfollow } from "./followStore";
 
-export function followStatus(target: FollowTarget): Promise<FollowStatus> {
-  return invoke<FollowStatus>("follow_status", { target });
+export function followStatus(target: FollowTarget, remarks = false): Promise<FollowStatus> {
+  return invoke<FollowStatus>("follow_status", remarks ? { target, remarks } : { target });
 }
+
+const toFix = (id: string): FollowedItem | undefined =>
+  followedItems().find((item) => item.id === id && isFixOn(item, fixFollowed.load() === "on"));
 
 /** A build's jobs, in the shape of a pull request's checks. */
 export function followBuildJobs(target: FollowTarget): Promise<GithubPrChecks> {
@@ -86,14 +90,18 @@ function muted(item: FollowedItem, now: number): boolean {
  * Looks one item up and keeps the answer. `quiet` for the first look at an item
  * the user picked. An item removed while GitHub answered stays removed.
  */
-export async function checkFollowed(id: string, target: FollowTarget, quiet = false): Promise<void> {
+export async function checkFollowed(
+  id: string,
+  target: FollowTarget,
+  quiet = false,
+): Promise<FollowStatus | null> {
   let status: FollowStatus;
   try {
-    status = await followStatus(target);
+    status = await followStatus(target, toFix(id) !== undefined);
   } catch (error) {
     const problem = error instanceof Error ? error.message : String(error);
     patchFollowed(id, (item) => ({ ...item, problem, checkedAt: Date.now() }));
-    return;
+    return null;
   }
   const now = Date.now();
   let news: FollowedItem | null = null;
@@ -108,6 +116,43 @@ export async function checkFollowed(id: string, target: FollowTarget, quiet = fa
   });
   if (next && neverStarted(next, now)) unfollow(id);
   if (news) announce(news);
+  return status;
+}
+
+/** Fork (L-608): wakes the chat of a pull request that needs work, within its limits. */
+export async function fixIfNeeded(
+  id: string,
+  status: FollowStatus,
+  wake: (wake: FollowWake) => Promise<WakeResult>,
+): Promise<void> {
+  const item = toFix(id);
+  // Switched on while GitHub answered: the next look reads the comments too.
+  if (!item?.sessionId || item.target.kind !== "pr" || !status.remarks) return;
+  const { repo, number } = item.target;
+  const decided = decideFix(item.fix, status, Date.now());
+  let { fix } = decided;
+  if (decided.reasons) {
+    const request: FollowWake = {
+      sessionId: item.sessionId,
+      repo,
+      number,
+      headOid: status.headOid ?? "",
+      branch: status.branch ?? "",
+      reasons: decided.reasons,
+    };
+    fix = afterWake(fix, request, await wake(request).catch((): WakeResult => "busy"));
+  }
+  const text = gaveUp(item, item.fix, fix);
+  let told: FollowedItem | null = null;
+  patchFollowed(id, (current) => {
+    // The user pressed the button meanwhile; their choice stands.
+    if (current.fix !== item.fix && JSON.stringify(current.fix) !== JSON.stringify(item.fix)) return current;
+    if (!text) return { ...current, fix };
+    const now = Date.now();
+    told = { ...current, fix, alert: { text, tone: "bad", at: now } };
+    return muted(current, now) ? { ...current, fix } : told;
+  });
+  if (told) announce(told);
 }
 
 /** Follows what the finished turn opened or pushed. */

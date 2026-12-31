@@ -1,4 +1,6 @@
+import { isFixOn } from "./followFix";
 import { isFinished, type FollowedItem } from "./followItem";
+import { fixFollowed } from "./followStore";
 
 const MINUTE = 60_000;
 export const PR_EVERY_MS = 2 * MINUTE;
@@ -12,6 +14,8 @@ const SLEPT_MS = 4 * MINUTE;
 const FIRST_LOOK_MS = 20_000;
 
 export function followEvery(item: FollowedItem, live: ReadonlySet<string>): number {
+  // GitHub reports no comments and conflicts, and a busy chat is asked again.
+  if (isFixOn(item, fixFollowed.load() === "on")) return PR_EVERY_MS;
   if (live.has(item.target.repo.toLowerCase())) return LIVE_EVERY_MS;
   return item.target.kind === "pr" ? PR_EVERY_MS : BUILD_EVERY_MS;
 }

@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   liveRepos,
   WEBHOOK_TAURI_EVENT,
@@ -7,10 +7,11 @@ import {
   type WebhookEvent,
 } from "../../webhooks/model/webhooks";
 import { autoEvery, eventIsNew, followNew, watchedProjects } from "../model/followAuto";
-import { checkFollowed } from "../model/followCheck";
+import { checkFollowed, fixIfNeeded } from "../model/followCheck";
 import { isFinished, type FollowedItem } from "../model/followItem";
 import { dueItems, holdLease, releaseLease, slept, TICK_MS } from "../model/followSchedule";
 import { followedItems, pruneFollowed } from "../model/followStore";
+import { answerWakes, wakeWhereOpen, type ChatWaker } from "../model/followWake";
 
 /** A push sends several messages at once; one look answers them all. */
 const SETTLE_MS = 2_000;
@@ -31,10 +32,18 @@ export function eventConcerns(event: WebhookEvent, item: FollowedItem): boolean 
 /**
  * Fork (L-589): looks up followed pull requests and builds, in one Hari window
  * at a time, and what is new in projects set to Auto. Does nothing while nothing
- * is followed and no project is on Auto, and stops with the window.
+ * is followed and no project is on Auto, and stops with the window. `waker`
+ * reaches the chats of pull requests that need work (L-608).
  */
-export function useFollowing(): void {
+export function useFollowing(waker: ChatWaker): void {
+  const latest = useRef(waker);
+  latest.current = waker;
   useEffect(() => {
+    const here: ChatWaker = {
+      has: (sessionId) => latest.current.has(sessionId),
+      wake: (wake) => latest.current.wake(wake),
+    };
+    const stopAnswering = answerWakes(here);
     const owner = crypto.randomUUID();
     let stopped = false;
     let busy = false;
@@ -61,7 +70,9 @@ export function useFollowing(): void {
         // One after another: twenty requests at once would trip GitHub's limits.
         for (const item of [...due, ...asked]) {
           if (stopped) return;
-          await checkFollowed(item.id, item.target);
+          const status = await checkFollowed(item.id, item.target);
+          if (stopped) return;
+          if (status) await fixIfNeeded(item.id, status, (wake) => wakeWhereOpen(wake, here));
         }
         if (all) looked.clear();
         for (const project of projects) {
@@ -122,6 +133,7 @@ export function useFollowing(): void {
       window.clearInterval(timer);
       window.removeEventListener("pagehide", onLeave);
       unlisten?.();
+      stopAnswering();
       releaseLease(owner);
     };
   }, []);

@@ -102,6 +102,7 @@ import { LinkContextMenu } from "../features/browser/ui/LinkContextMenu";
 import { SessionMetadataAutoWriter } from "../features/sessions/ui/SessionMetadataAutoWriter";
 import type { ModelSwitchChoice } from "../features/sessions/ui/ModelPicker";
 import type { CiRepairRequest } from "../features/inbox/model/ciRepair";
+import { buildFixRequest } from "../features/following/model/followFix";
 import { ciRepairSessions } from "../features/inbox/model/ciRepairSessions";
 import {
   rebaseCiRepairs,
@@ -747,6 +748,7 @@ import { deliverQueuedFollowUp } from "../features/sessions/model/queuedFollowUp
 import {
   USAGE_LIMIT_RESUME_GRACE_MS,
   resumeUsageLimitedSession,
+  usageLimitBlocks,
   usageLimitResumeDue,
   withUsageLimitAccount,
 } from "../features/sessions/model/usageLimit";
@@ -12865,7 +12867,43 @@ function Workspace({
   });
 
   // Fork (L-589): followed pull requests and builds, looked up while Hari is open.
-  useFollowing();
+  useFollowing({
+    has: (sessionId) => sessionsRef.current.some((session) => session.id === sessionId),
+    // Fork (L-608): a followed pull request needs work.
+    wake: async (wake) => {
+      const { sessionId } = wake;
+      if (asideChatFor(window.localStorage, sessionId) || isSakhaSession(sessionId)) return "gone";
+      const session = await ensureOpenSessionRef.current(sessionId);
+      if (
+        !session ||
+        session.inboxAsk ||
+        session.orchestrationLeadId ||
+        session.ephemeral ||
+        session.researchOnly ||
+        session.worktreeRemoved ||
+        remoteProjectFor(session.cwd)
+      )
+        return "gone";
+      if (
+        session.busy ||
+        session.pendingSwitch ||
+        usageLimitBlocks(session.usageLimit, Date.now()) ||
+        session.worktreePreparing ||
+        session.queuedMessages?.length ||
+        isPreparingHandoff(session) ||
+        orchestrator.submissionError(sessionId)
+      )
+        return "busy";
+      const request = buildFixRequest(wake, session.blocks);
+      if (!request) return "nothing";
+      const accepted = await submitSessionRef.current(sessionId, request.text, [], {
+        ciRepair: request,
+        noteCard: undefined,
+        handoffCard: undefined,
+      });
+      return accepted ? "sent" : "busy";
+    },
+  });
 
   // Fork (L-274): Aside's "Ask Aside" panel runs its chats as sessions in the CLI project.
   useAsideLink({

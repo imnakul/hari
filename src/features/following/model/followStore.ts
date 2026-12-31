@@ -18,6 +18,14 @@ export const autoFollow = storedChoice(
   "on",
 );
 
+/** Fork (L-608): whether followed pull requests wake their chat unless switched off one by one. */
+export const fixFollowed = storedChoice(
+  "hari.fixFollowed",
+  "hari:fix-followed-changed",
+  ["on", "off"] as const,
+  "off",
+);
+
 const STORAGE_KEY = "hari.following.v1";
 const CHANGED_EVENT = "hari:following-changed";
 /** More than this is not something one person watches, and each costs a request. */
@@ -45,7 +53,13 @@ function isTarget(value: unknown): value is FollowTarget {
 function isFollowed(value: unknown): value is FollowedItem {
   if (typeof value !== "object" || value === null) return false;
   const alert = field(value, "alert");
+  const fix = field(value, "fix");
   return (
+    (fix === undefined ||
+      (typeof fix === "object" &&
+        fix !== null &&
+        typeof field(fix, "tries") === "number" &&
+        typeof field(fix, "rounds") === "number")) &&
     typeof field(value, "id") === "string" &&
     isTarget(field(value, "target")) &&
     ["title", "url", "cwd", "detail"].every((name) => typeof field(value, name) === "string") &&

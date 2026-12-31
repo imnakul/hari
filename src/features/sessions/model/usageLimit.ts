@@ -92,6 +92,14 @@ export function usageLimitWaiting(limit: UsageLimit, now: number): boolean {
   return limit.resetsAt != null && limit.resetsAt > now;
 }
 
+/** Fork (L-608): a limit stays noted after it reset, until the next message. */
+export function usageLimitBlocks(limit: UsageLimit | undefined, now: number): boolean {
+  return (
+    limit !== undefined &&
+    (limit.resetsAt == null || !!limit.resumeAtReset || limit.resetsAt > now)
+  );
+}
+
 export function mobileUsageLimit(
   session: Session,
   now = Date.now(),

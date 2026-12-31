@@ -1,4 +1,5 @@
 import { sameProjectPath } from "../../projects/model/recents";
+import type { FollowFix } from "./followFix";
 
 /**
  * Fork (L-589): a pull request or build the user follows. Hari reads its state
@@ -50,6 +51,21 @@ export type FollowedItem = {
   problem?: string;
   /** Shown as a toast until it is closed. */
   alert?: FollowAlert;
+  /** Fork (L-608): waking the chat when the pull request needs work. */
+  fix?: FollowFix;
+};
+
+/** Something a person or a review app wrote on a pull request. */
+export type Remark = {
+  author: string;
+  /** When others could first see it, as GitHub writes it. */
+  at: string;
+  body: string;
+  url: string;
+  path?: string;
+  line?: number;
+  /** Written with the user's own account: by them, or by a chat. */
+  mine: boolean;
 };
 
 /** GitHub's answer, as `follow_status` returns it. */
@@ -63,6 +79,12 @@ export type FollowStatus = {
   draft?: boolean;
   review?: "approved" | "changes" | null;
   failedNames: string[];
+  /** Missing while GitHub is still working it out. */
+  conflict?: boolean;
+  headOid?: string;
+  branch?: string;
+  /** Oldest first; only when asked for. */
+  remarks?: Remark[];
 };
 
 /** A build nobody can find this long after its tag was pushed has no workflow. */

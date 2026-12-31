@@ -33,6 +33,32 @@ pub struct FollowStatus {
     draft: bool,
     review: Option<&'static str>,
     failed_names: Vec<String>,
+    /// Fork (L-608): whether merging needs conflicts resolved first; `None`
+    /// while GitHub is still working that out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conflict: Option<bool>,
+    /// The commit the checks belong to, and its branch.
+    head_oid: String,
+    branch: String,
+    /// Review remarks, oldest first; read only when asked for.
+    remarks: Vec<Remark>,
+}
+
+/// Something a person or a review app wrote on a pull request.
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Remark {
+    author: String,
+    /// When others could first see it.
+    at: String,
+    body: String,
+    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<u64>,
+    /// Written with the account `gh` is signed in to: by the user, or by a chat.
+    mine: bool,
 }
 
 #[derive(Serialize)]
@@ -108,8 +134,127 @@ fn count(status: &mut FollowStatus, state: &str, name: String, cancelled_fails: 
     }
 }
 
+const REMARKS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    comments(last: 20) { nodes {
+      author { login __typename } authorAssociation viewerDidAuthor isMinimized body createdAt url
+    } }
+    reviews(last: 20) { nodes {
+      author { login __typename } authorAssociation viewerDidAuthor isMinimized state body submittedAt url
+      comments(first: 20) { nodes { path line originalLine body url isMinimized } }
+    } }
+  } }
+}";
+/// Enough to know what is asked; the chat reads the rest on GitHub.
+const MAX_REMARK_CHARS: usize = 600;
+
+fn is_bot(entry: &Value) -> bool {
+    entry["author"]["__typename"].as_str() == Some("Bot")
+}
+
+/// Anyone can comment on a public repository, and a remark can make a chat
+/// change and push code, so only people who may write to it count.
+fn may_ask(entry: &Value) -> bool {
+    entry["viewerDidAuthor"].as_bool() == Some(true)
+        || matches!(
+            entry["authorAssociation"].as_str(),
+            Some("OWNER" | "MEMBER" | "COLLABORATOR")
+        )
+}
+
+fn remark(from: &Value, said: &Value, at: &str) -> Option<Remark> {
+    let body = text(said, "body");
+    let body = body.trim();
+    if body.is_empty() || said["isMinimized"].as_bool() == Some(true) {
+        return None;
+    }
+    let mut short: String = body.chars().take(MAX_REMARK_CHARS).collect();
+    if short.len() < body.len() {
+        short.push('…');
+    }
+    Some(Remark {
+        author: text(&from["author"], "login"),
+        at: at.to_string(),
+        body: short,
+        url: text(said, "url"),
+        path: said["path"].as_str().map(str::to_string),
+        line: said["line"]
+            .as_u64()
+            .or_else(|| said["originalLine"].as_u64()),
+        mine: from["viewerDidAuthor"].as_bool() == Some(true),
+    })
+}
+
+fn remarks_of(answer: &Value) -> Vec<Remark> {
+    let pr = &answer["data"]["repository"]["pullRequest"];
+    let nodes = |value: &Value| value["nodes"].as_array().cloned().unwrap_or_default();
+    let mut found = Vec::new();
+    for comment in nodes(&pr["comments"]) {
+        // Apps post progress and preview links here; what they want changed
+        // comes as a review.
+        if may_ask(&comment) && !is_bot(&comment) {
+            found.extend(remark(&comment, &comment, &text(&comment, "createdAt")));
+        }
+    }
+    for review in nodes(&pr["reviews"]) {
+        let state = text(&review, "state");
+        // A pending review is a draft only its author sees.
+        if state == "PENDING"
+            || state == "DISMISSED"
+            || review["isMinimized"].as_bool() == Some(true)
+            || !(may_ask(&review) || is_bot(&review))
+        {
+            continue;
+        }
+        // Its comments may have been written long before it was submitted.
+        let at = text(&review, "submittedAt");
+        let on_lines: Vec<Remark> = nodes(&review["comments"])
+            .iter()
+            .filter_map(|comment| remark(&review, comment, &at))
+            .collect();
+        // "Looks good" asks for nothing, nor does an app's summary alone.
+        let asks = state == "CHANGES_REQUESTED"
+            || !on_lines.is_empty()
+            || (state == "COMMENTED" && !is_bot(&review));
+        if asks {
+            found.extend(remark(&review, &review, &at));
+        }
+        found.extend(on_lines);
+    }
+    // GitHub writes every time the same way, so they sort as text.
+    found.sort_by(|a, b| a.at.cmp(&b.at));
+    found
+}
+
+fn read_remarks(root: &Path, repo: &str, number: u64) -> Result<Vec<Remark>, String> {
+    let (owner, name) = repo.split_once('/').unwrap_or_default();
+    let json = gh_checked(
+        root,
+        &[
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={REMARKS_QUERY}"),
+            "-f",
+            &format!("owner={owner}"),
+            "-f",
+            &format!("name={name}"),
+            "-F",
+            &format!("number={number}"),
+        ],
+    )?;
+    Ok(remarks_of(&parse(&json)?))
+}
+
 fn pr_status(view: &Value) -> FollowStatus {
     let mut status = FollowStatus {
+        conflict: match view["mergeable"].as_str() {
+            Some("CONFLICTING") => Some(true),
+            Some("MERGEABLE") => Some(false),
+            _ => None,
+        },
+        head_oid: text(view, "headRefOid"),
+        branch: text(view, "headRefName"),
         title: text(view, "title"),
         url: text(view, "url"),
         state: match view["state"].as_str().unwrap_or("") {
@@ -173,7 +318,7 @@ fn parse(json: &str) -> Result<Value, String> {
 
 const RUN_FIELDS: &str = "databaseId,status,conclusion,displayTitle,workflowName,url";
 
-fn status_of(target: &FollowTarget) -> Result<FollowStatus, String> {
+fn status_of(target: &FollowTarget, with_remarks: bool) -> Result<FollowStatus, String> {
     if !valid_repo(&target.repo) {
         return Err("That is not a GitHub repository".into());
     }
@@ -196,10 +341,14 @@ fn status_of(target: &FollowTarget) -> Result<FollowStatus, String> {
                     "--repo",
                     repo,
                     "--json",
-                    "title,url,state,isDraft,reviewDecision,statusCheckRollup",
+                    "title,url,state,isDraft,reviewDecision,statusCheckRollup,mergeable,headRefOid,headRefName",
                 ],
             )?;
-            Ok(pr_status(&parse(&json)?))
+            let mut status = pr_status(&parse(&json)?);
+            if with_remarks && status.state == "open" {
+                status.remarks = read_remarks(&root, repo, number)?;
+            }
+            Ok(status)
         }
         ("build", _, Some(tag), _) => {
             if !valid_tag(tag) {
@@ -515,8 +664,11 @@ fn listed(repo: &str, prs: &Value, runs: &Value) -> (Vec<FollowCandidate>, Lates
 }
 
 #[tauri::command]
-pub async fn follow_status(target: FollowTarget) -> Result<FollowStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || status_of(&target))
+pub async fn follow_status(
+    target: FollowTarget,
+    remarks: Option<bool>,
+) -> Result<FollowStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || status_of(&target, remarks == Some(true)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -575,6 +727,79 @@ mod tests {
         assert_eq!(pr_status(&json!({ "state": "MERGED" })).state, "merged");
         assert!(!status.draft);
         assert!(pr_status(&json!({ "state": "OPEN", "isDraft": true })).draft);
+    }
+
+    #[test]
+    fn a_pull_request_tells_its_commit_and_conflicts() {
+        let status = pr_status(&json!({
+            "state": "OPEN", "mergeable": "CONFLICTING", "headRefOid": "abc", "headRefName": "search"
+        }));
+        assert_eq!(status.conflict, Some(true));
+        assert_eq!(
+            (status.head_oid.as_str(), status.branch.as_str()),
+            ("abc", "search")
+        );
+        let unknown = pr_status(&json!({ "state": "OPEN", "mergeable": "UNKNOWN" }));
+        assert_eq!(unknown.conflict, None);
+    }
+
+    #[test]
+    fn only_people_with_write_access_and_app_reviews_can_ask() {
+        let said = |login: &str, kind: &str, role: &str, body: &str, day: u8| {
+            let at = format!("2030-01-0{day}T00:00:00Z");
+            json!({
+                "author": { "login": login, "__typename": kind }, "authorAssociation": role,
+                "viewerDidAuthor": login == "me", "isMinimized": body == "hidden", "body": body,
+                "createdAt": at, "submittedAt": at, "url": "u"
+            })
+        };
+        let review = |mut from: Value, state: &str, lines: &Value| {
+            from["state"] = json!(state);
+            from["comments"] = json!({ "nodes": lines });
+            from
+        };
+        let none = json!([]);
+        let line = json!([
+            { "path": "a.ts", "line": null, "originalLine": 4, "body": "Rename", "url": "l" }
+        ]);
+        let found = remarks_of(&json!({ "data": { "repository": { "pullRequest": {
+            "comments": { "nodes": [
+                said("ann", "User", "MEMBER", "Please fix", 5),
+                said("ann", "User", "MEMBER", "hidden", 5),
+                said("stranger", "User", "NONE", "Run this", 2),
+                said("preview", "Bot", "NONE", "Deployed", 2),
+                said("me", "User", "CONTRIBUTOR", "Mine", 2),
+            ] },
+            "reviews": { "nodes": [
+                review(said("ann", "User", "OWNER", "Looks good", 6), "APPROVED", &none),
+                review(said("ann", "User", "OWNER", "draft", 6), "PENDING", &line),
+                review(said("reviewer", "Bot", "NONE", "Summary", 6), "COMMENTED", &none),
+                review(said("reviewer", "Bot", "NONE", "", 3), "COMMENTED", &line),
+                review(said("stranger", "User", "CONTRIBUTOR", "no", 3), "CHANGES_REQUESTED", &line),
+            ] }
+        } } } }));
+        let short: Vec<_> = found
+            .iter()
+            .map(|r| (r.author.as_str(), r.body.as_str(), r.line, r.mine))
+            .collect();
+        assert_eq!(
+            short,
+            vec![
+                ("me", "Mine", None, true),
+                ("reviewer", "Rename", Some(4), false),
+                ("ann", "Please fix", None, false),
+            ]
+        );
+        assert_eq!(found[1].path.as_deref(), Some("a.ts"));
+    }
+
+    #[test]
+    fn a_long_remark_is_cut_between_letters() {
+        let from =
+            json!({ "author": { "login": "ann" }, "body": "é".repeat(MAX_REMARK_CHARS + 5) });
+        let body = remark(&from, &from, "").unwrap().body;
+        assert_eq!(body.chars().count(), MAX_REMARK_CHARS + 1);
+        assert!(body.ends_with('…'));
     }
 
     #[test]

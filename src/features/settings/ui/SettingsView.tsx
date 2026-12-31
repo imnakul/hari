@@ -6,7 +6,7 @@ import { CloudSyncSettings } from "../../cloud-sync/ui/CloudSyncSettings";
 import { MobileSettings } from "../../mobile/ui/MobileSettings";
 import { AsideLinkSettings } from "../../aside-link/ui/AsideLinkSettings";
 import { autoChecks } from "../../checks/model/checkItems";
-import { autoFollow } from "../../following/model/followStore";
+import { autoFollow, fixFollowed } from "../../following/model/followStore";
 import { WebhooksSettings } from "../../webhooks/ui/WebhooksSettings";
 import {
   useActivePaneStyle,
@@ -1822,6 +1822,7 @@ function ChatPage() {
   const imagePreviewMode = useImagePreviewMode();
   const autoChecksChoice = autoChecks.use();
   const autoFollowChoice = autoFollow.use();
+  const fixFollowedChoice = fixFollowed.use();
   const visualDefault = useVisualDefault();
   const linkCardStyle = useLinkCardStyle();
   const terminalLinkTarget = useTerminalLinkTarget();
@@ -2089,6 +2090,17 @@ function ChatPage() {
             label="Follow pull requests and releases"
             on={autoFollowChoice === "on"}
             onChange={(on) => autoFollow.save(on ? "on" : "off")}
+          />
+        </Row>
+        <Row
+          id="fix-followed"
+          label="Fix followed pull requests"
+          description="When checks fail, conflicts appear or someone with write access comments, the chat that follows the pull request is woken to fix it, and commits and pushes by itself. It stops after 3 tries in a row or 5 rounds of comments, and never merges. Uses your plan. The wrench in the panel's Following list switches it for one pull request."
+        >
+          <Toggle
+            label="Fix followed pull requests"
+            on={fixFollowedChoice === "on"}
+            onChange={(on) => fixFollowed.save(on ? "on" : "off")}
           />
         </Row>
         <Row

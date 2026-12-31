@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
-import { ExternalLink, Plus, X, Zap } from "../../../shared/ui/icons";
+import { ExternalLink, Plus, Wrench, X, Zap } from "../../../shared/ui/icons";
 import { RevealHeight } from "../../../shared/ui/RevealHeight";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ChecksScope } from "../../checks/model/checkItems";
@@ -7,7 +7,8 @@ import { parseFollowInput } from "../model/detectFollow";
 import { setAutoProject, useAutoProject } from "../model/followAuto";
 import { checkFollowed, followCandidates, type FollowCandidate } from "../model/followCheck";
 import { followedFor, followId, followName, type FollowedItem, type FollowTarget } from "../model/followItem";
-import { follow, unfollow, useFollowedItems } from "../model/followStore";
+import { canFix, fixLine, isFixOn, withFix, withFixAgain } from "../model/followFix";
+import { fixFollowed, follow, patchFollowed, unfollow, useFollowedItems } from "../model/followStore";
 import { openFollowedBeside } from "../model/openFollowed";
 import {
   PANEL_ICON_BUTTON,
@@ -21,12 +22,40 @@ import { FollowStateIcon, followStateLabel } from "./FollowStateIcon";
 
 type Chat = { id: string; cwd: string };
 
+/** Fork (L-608): whether the chat is woken to fix this pull request; after the limit, a new go. */
+function FixButton({ item, on, name }: { item: FollowedItem; on: boolean; name: string }): ReactElement {
+  const stopped = on && item.fix?.stopped !== undefined;
+  const title = stopped
+    ? "The chat no longer fixes this by itself. Click to let it try again."
+    : on
+      ? "The chat is woken to fix failed checks, conflicts and new comments, and pushes by itself. Click to stop."
+      : "Let the chat fix failed checks, conflicts and new comments, and push, by itself";
+  return (
+    <button
+      type="button"
+      className={`${PANEL_ICON_BUTTON} ${stopped ? "text-amber-500!" : on ? "bg-accent/15 text-accent!" : ""}`}
+      aria-label={stopped ? `Let the chat try ${name} again` : `Fix ${name} by itself`}
+      aria-pressed={stopped ? undefined : on}
+      title={title}
+      onClick={() => patchFollowed(item.id, (now) => (stopped ? withFixAgain(now) : withFix(now, !on)))}
+    >
+      <Wrench aria-hidden className="size-3.5" strokeWidth={1.75} />
+    </button>
+  );
+}
+
 function FollowRow({ item, onOpen }: { item: FollowedItem; onOpen: () => void }): ReactElement {
   const name = followName(item.target);
+  const fixing = isFixOn(item, fixFollowed.use() === "on");
   const review =
     item.review === "approved" ? "Approved" : item.review === "changes" ? "Changes requested" : "";
   const ended = item.state === "merged" || item.state === "closed";
-  const line = [item.draft ? "Draft" : "", (!ended && item.detail) || followStateLabel(item.state), review]
+  const line = [
+    item.draft ? "Draft" : "",
+    (!ended && item.detail) || followStateLabel(item.state),
+    review,
+    fixing ? fixLine(item.fix) : "",
+  ]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -52,6 +81,7 @@ function FollowRow({ item, onOpen }: { item: FollowedItem; onOpen: () => void })
           </span>
         </span>
       </button>
+      {canFix(item) ? <FixButton item={item} on={fixing} name={name} /> : null}
       <button
         type="button"
         className={PANEL_ICON_BUTTON}

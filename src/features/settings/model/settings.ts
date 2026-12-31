@@ -686,6 +686,12 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     keywords: "github pr build actions release watch status alert panel composer",
   },
   {
+    id: "fix-followed",
+    section: "chat",
+    label: "Fix followed pull requests",
+    keywords: "github pr failed checks ci conflicts review comments wake chat push automatic by itself",
+  },
+  {
     id: "visual-answers",
     section: "chat",
     label: "Visual answers",
