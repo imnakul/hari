@@ -554,7 +554,7 @@ import {
   loadIdleAgentLimit,
   loadCloseToTray,
   loadCollapsedProjectRailMode,
-  loadComposerRunner,
+  loadComposerSpace,
   loadCompactModelLabels,
   loadGpuTerminalRendering,
   loadProcessMonitor,
@@ -603,7 +603,8 @@ import {
   type IdleAgentLimit,
   saveCloseToTray,
   saveCollapsedProjectRailMode,
-  saveComposerRunner,
+  saveComposerSpace,
+  type ComposerSpace,
   saveCompactModelLabels,
   saveGpuTerminalRendering,
   saveAiHelperSettings,
@@ -1836,7 +1837,7 @@ function ChatPage() {
     useState<ModelControls>(loadModelControls);
   const [diffViewer, setDiffViewer] = useState<DiffViewer>(loadDiffViewer);
   const [formatOnSave, setFormatOnSave] = useState(loadFormatOnSave);
-  const [composerRunner, setComposerRunner] = useState(loadComposerRunner);
+  const [composerSpace, setComposerSpace] = useState(loadComposerSpace);
   const composerAutocorrect = useComposerAutocorrect();
   const continueMode = useContinueMode();
   const [gridArcadeEnabled, setGridArcadeEnabled] = useState(
@@ -1898,9 +1899,9 @@ function ChatPage() {
     setFormatOnSave(next);
   };
 
-  const onComposerRunner = (next: boolean) => {
-    saveComposerRunner(next);
-    setComposerRunner(next);
+  const onComposerSpace = (next: ComposerSpace) => {
+    saveComposerSpace(next);
+    setComposerSpace(next);
   };
 
   const onGridArcadeEnabled = (next: boolean) => {
@@ -2288,17 +2289,23 @@ function ChatPage() {
 
       <Group
         title="Extras"
-        description="Idle animation, and nothing else. Turn both off for a still workspace."
+        description="Small things for the quiet moments. Turn both off for a still workspace."
       >
         <Row
           id="composer-mascot"
-          label="Composer mascot"
-          description="When a turn is running, the project mascot runs along the composer, bonks the scroll-to-latest button the first time, then jumps it, and sometimes grabs a coin."
+          label="While the agent works"
+          description="What shows above the message box. Mascot runs along it and sometimes grabs a coin. Reading line shows one short thought on UX, design, motion or product; click it to read more. They come from Learn → Insights."
         >
-          <Toggle
-            label="Composer mascot"
-            on={composerRunner}
-            onChange={onComposerRunner}
+          <Segmented
+            label="While the agent works"
+            value={composerSpace}
+            options={[
+              { value: "mascot", label: "Mascot" },
+              { value: "line", label: "Reading line" },
+              { value: "off", label: "Off" },
+            ]}
+            onChange={onComposerSpace}
+            className="w-64"
           />
         </Row>
         <Row

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hari mock-up: Style panel and reading line</title>
+<link rel="stylesheet" href="art.css"><link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="ctl" aria-label="Mock-up controls">
+  <strong>Mock-up</strong>
+  <div class="seg" id="view"></div>
+  <span class="sp"></span>
+  <span class="ctl-l">While working</span><div class="seg" id="mode"></div>
+  <button class="btn" id="finish">Finish another chat</button>
+  <span class="ctl-l">Pictures</span><div class="seg" id="pics"></div>
+  <div class="seg" id="theme"></div>
+</header>
+<main class="win" id="chat">
+  <div class="wall" aria-hidden="true"></div>
+  <nav class="side" aria-label="Chats">
+    <p>Today</p>
+    <a class="on"><i style="--c:#7fb0c9"></i>Booking page redesign</a>
+    <a id="other"><i style="--c:#d9a066"></i>Landing page copy<em></em></a>
+    <a><i style="--c:#93b48b"></i>Receipt email</a>
+    <p>Yesterday</p>
+    <a><i style="--c:#7fb0c9"></i>Class list filters</a>
+    <a><i style="--c:#c08aa0"></i>Onboarding ideas</a>
+  </nav>
+  <section class="col">
+    <div class="log" id="log">
+      <div class="me">The booking page feels flat. Can we make the class cards feel softer, and calmer when they load?</div>
+      <div class="ai"><p>I'll start with the cards, then the way they arrive. The page keeps its current layout.</p><p class="step">Read ClassCard.tsx and booking.css</p><p class="step live">Editing the card surface</p></div>
+    </div>
+    <div class="dock" id="dock">
+      <div class="panel" id="panel" role="dialog" aria-label="Style" hidden></div>
+      <div class="reader" id="reader" aria-live="off"></div>
+      <div class="cmp" id="cmp">
+        <div class="bar1">
+          <span class="ctx"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Current checkout</span>
+          <span class="ctx on"><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9c0 5-12 3-12 8"/></svg>booking-redesign</span>
+          <span class="sp"></span>
+          <button class="tool" id="styleBtn" aria-expanded="false" aria-controls="panel"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="5.5"/><rect x="10.5" y="10.5" width="10" height="10" rx="3"/></svg><span>Style</span></button>
+          <i class="ln"></i>
+          <span class="ctx"><svg viewBox="0 0 24 24"><path d="M2 13l4 4L15 7M11 16l1 1L22 7"/></svg>10</span>
+          <span class="ctx"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16"/></svg></span>
+          <span class="ctx"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" opacity=".35"/><path d="M12 4a8 8 0 0 1 8 8"/></svg></span>
+        </div>
+        <div class="cmp-style" id="cmpStyle" hidden></div>
+        <textarea id="msg" rows="2" aria-label="Message" placeholder="Ask for a change, or pick a style first"></textarea>
+        <div class="bar2">
+          <button class="ic" aria-label="Add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+          <span class="sp"></span><span class="model">Claude Opus</span>
+          <button class="send" id="send" aria-label="Stop"></button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<main class="gallery" id="gallery" hidden></main>
+<script src="data.js"></script><script src="art.js"></script><script src="app.js"></script>
+</body>
+</html>

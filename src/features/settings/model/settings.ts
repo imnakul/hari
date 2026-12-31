@@ -919,8 +919,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     id: "composer-mascot",
     section: "chat",
-    label: "Composer mascot",
-    keywords: "runner animation coin fun",
+    label: "While the agent works",
+    keywords: "composer mascot runner animation coin fun reading line insights rules laws ux tips",
   },
   {
     id: "format-on-save",
@@ -1219,6 +1219,7 @@ export function saveSettingsSection(id: SettingsSectionId) {
 }
 
 const COMPOSER_RUNNER_KEY = "hari.composerRunner";
+const COMPOSER_READING_LINE_KEY = "hari.composerReadingLine";
 
 const FOLLOW_UP_BEHAVIOR_KEY = "hari.followUpBehavior";
 
@@ -1544,6 +1545,20 @@ export function saveComposerRunner(value: boolean) {
   window.dispatchEvent(
     new CustomEvent<boolean>(COMPOSER_RUNNER_CHANGE_EVENT, { detail: value }),
   );
+}
+
+/** Fork (L-611): what shows above the message box while the agent works. */
+export type ComposerSpace = "mascot" | "line" | "off";
+
+export function loadComposerSpace(): ComposerSpace {
+  if (readFlag(COMPOSER_READING_LINE_KEY)) return "line";
+  return loadComposerRunner() ? "mascot" : "off";
+}
+
+/** The mascot keeps its own flag, as upstream has it. */
+export function saveComposerSpace(space: ComposerSpace): void {
+  writeFlag(COMPOSER_READING_LINE_KEY, space === "line");
+  saveComposerRunner(space === "mascot");
 }
 
 const NOTES_ENABLED_KEY = "hari.notesEnabled";

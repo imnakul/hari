@@ -116,6 +116,7 @@ import {
 import { AccessPicker } from "./AccessPicker";
 import type { ComposerCloudLaunch } from "../../provider-sessions/ui/CloudLaunchControls";
 import { ComposerRunner } from "./ComposerRunner";
+import { ReadingLine } from "../../learn/ui/ReadingLine";
 import { ContextMeter } from "./ContextMeter";
 import type { ProcessedUsage } from "../model/tokenAccounting";
 import type { Block } from "../model/session";
@@ -185,7 +186,7 @@ import { useTabGroupLogos } from "../../projects/hooks/useTabGroupLogos";
 import { useProjectBranchesState } from "../../source-control/hooks/useProjectBranches";
 import {
   COMPOSER_RUNNER_CHANGE_EVENT,
-  loadComposerRunner,
+  loadComposerSpace,
   loadModelControls,
   loadNotesEnabled,
   subscribeModelControls,
@@ -753,10 +754,12 @@ export function Composer({
   const [ghostCut, setGhostCut] = useState(false);
   const [mentionActive, setMentionActive] = useState(0);
   const [resendEdited, setResendEdited] = useState(false);
-  const [runnerEnabled, setRunnerEnabled] = useState(loadComposerRunner);
+  const [runnerEnabled, setRunnerEnabled] = useState(() => loadComposerSpace() === "mascot");
+  // Fork (L-611): the reading line instead of the mascot.
+  const [readingLine, setReadingLine] = useState(() => loadComposerSpace() === "line");
   const autocorrect = useComposerAutocorrect();
   const [runnerLive, setRunnerLive] = useState(
-    () => busy && loadComposerRunner(),
+    () => busy && loadComposerSpace() === "mascot",
   );
   const groupLogos = useTabGroupLogos();
   const projectLogoPath = resolveTabGroupLogo(projectKey(cwd), groupLogos);
@@ -1157,7 +1160,10 @@ export function Composer({
     syncHasValue(ref.current?.value ?? "", []);
   }, [harness, syncHasValue]);
   useEffect(() => {
-    const refresh = () => setRunnerEnabled(loadComposerRunner());
+    const refresh = () => {
+      setRunnerEnabled(loadComposerSpace() === "mascot");
+      setReadingLine(loadComposerSpace() === "line");
+    };
     window.addEventListener(COMPOSER_RUNNER_CHANGE_EVENT, refresh);
     return () =>
       window.removeEventListener(COMPOSER_RUNNER_CHANGE_EVENT, refresh);
@@ -2605,6 +2611,14 @@ export function Composer({
       onMouseDown={disabled ? undefined : onFocus}
       onKeyDownCapture={disabled ? undefined : onComposerKeyDown}
     >
+      {readingLine && !remote && !shell && !compact ? (
+        <ReadingLine
+          busy={busy}
+          blocked={!enabled || suggestionsBlocked || Boolean(question || form)}
+          sessionId={sessionId}
+          onUse={insertTermAtCaret}
+        />
+      ) : null}
       {question && onQuestionReply ? (
         <QuestionForm
           prompt={question}

@@ -2,6 +2,14 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-31 23:24 IST — Insights in Learn, and a reading line above the composer (L-610, L-611)
+- Type: feature
+- Why: waiting for the agent is a good moment to pick up a rule of design, motion, UX or product, and the Learn page had no place for short facts with good pictures.
+- What: Learn has an Insights tab with 60 cards, on the desktop and the phone, each with a bold thumbnail and, on the desktop, a glass before and after. Settings → While the agent works picks Mascot, Reading line or Off. The line changes every 11 s, opens in place into its card, and has tick (less often), save (more often) and next; a finished chat slides in from the left. The mascot stays the default.
+- Files: [insights.ts](src/features/learn/model/insights.ts), [insightArt.ts](src/features/learn/model/insightArt.ts), [insightScenes.ts](src/features/learn/ui/insightScenes.ts), [InsightsPanel.tsx](src/features/learn/ui/InsightsPanel.tsx), [ReadingLine.tsx](src/features/learn/ui/ReadingLine.tsx), [InsightParts.tsx](src/features/learn/ui/InsightParts.tsx), [Composer.tsx](src/features/sessions/ui/Composer.tsx), [settings.ts](src/features/settings/model/settings.ts), [InsightsList.tsx](mobile/src/features/learn/InsightsList.tsx); spec [insights-reading-line-plan.md](docs/specs/insights-reading-line-plan.md)
+- Verified: tsc ✅ (desktop, phone) vitest desktop 9624 ✅ (iconCatalog timed out in the full run under load; passes alone), phone 615 ✅ | browser test page with the real Learn page and chat, dark and light, wide and narrow | manual: see the spec
+- Commit: uncommitted
+
 ## 2026-12-31 18:10 IST — Followed pull requests wake the chat; diff notes together (L-608, L-609)
 - Type: feature
 - Why: a failed check, a conflict or a review comment only alerted the user, who had to pass it on; and each diff comment went to the chat on its own.

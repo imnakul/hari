@@ -330,3 +330,17 @@ describe("AI work", () => {
     expect(computer.calls.at(-1)).toEqual({ method: "learn.job", params: { action: "stop", keys: [key] } });
   });
 });
+
+describe("the Insights tab (L-610)", () => {
+  it("is still open after a restart, and opening a question leaves it", async () => {
+    vi.resetModules();
+    const before = await import("@/features/learn/learnView");
+    expect(before.getLearnView().insights).toBe(false);
+    before.setLearnView({ insights: true });
+    vi.resetModules();
+    const after = await import("@/features/learn/learnView");
+    expect(after.getLearnView().insights).toBe(true);
+    expect(after.openQuestion(question.id)).toBe(true);
+    expect(after.getLearnView().insights).toBe(false);
+  });
+});

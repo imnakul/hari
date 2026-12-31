@@ -1,0 +1,51 @@
+/* Insights (fork, L-610): the soft glass picture in an open card. */
+.insight-art { position: relative; overflow: hidden; width: 100%; aspect-ratio: 480 / 300; border-radius: 14px; isolation: isolate; background: radial-gradient(120% 130% at 18% 0%, var(--f1), var(--f2)); }
+.insight-art[data-tone="sea"] { --f1: #c9d9dd; --f2: #89a9b5; --o1: #e8a987; --o2: #5f8ea0; --ink: #1d3843; --act: #b8532f; }
+.insight-art[data-tone="moss"] { --f1: #d9dcc4; --f2: #a3b18c; --o1: #7f9c74; --o2: #e6c878; --ink: #2b3a26; --act: #4b6d37; }
+.insight-art[data-tone="rose"] { --f1: #e5cfc6; --f2: #c79f98; --o1: #b56d6a; --o2: #ecc79a; --ink: #472a2a; --act: #a04843; }
+.insight-art[data-tone="iris"] { --f1: #d3cfe0; --f2: #a29dc0; --o1: #7a73ab; --o2: #e3b3ab; --ink: #2c2848; --act: #5b52a0; }
+.insight-art[data-tone="mint"] { --f1: #c8d8d3; --f2: #86a8a2; --o1: #4f8681; --o2: #ead09a; --ink: #18383a; --act: #b9562b; }
+.insight-art[data-tone="sand"] { --f1: #e6d8bd; --f2: #c9ac80; --o1: #cf8a52; --o2: #8fa8a4; --ink: #43301a; --act: #a3561f; }
+.insight-art[data-tone="slate"] { --f1: #d0d7e2; --f2: #94a2b8; --o1: #6c83a8; --o2: #e5bd93; --ink: #232f45; --act: #3f62a0; }
+.insight-art[data-tone="plum"] { --f1: #dfccd8; --f2: #b391a8; --o1: #8c5a7d; --o2: #ebb994; --ink: #3c2136; --act: #8a4275; }
+
+.insight-stage { position: absolute; left: 0; top: 0; width: 480px; height: 300px; transform-origin: 0 0; color: var(--ink); font-size: 14px; line-height: 1.25; text-align: left; user-select: none; animation: insight-in .32s ease-out; }
+@keyframes insight-in { from { opacity: 0; } }
+.insight-item { position: absolute; transition: transform .62s cubic-bezier(.22, 1, .36, 1), opacity .4s ease-out, filter .5s ease-out; }
+.insight-fill { width: 100%; height: 100%; }
+.insight-glass {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(152deg, rgb(255 255 255 / 62%), rgb(255 255 255 / 24%) 58%, rgb(255 255 255 / 36%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 85%), inset 0 0 0 1px rgb(255 255 255 / 26%), inset 0 -14px 26px -18px color-mix(in srgb, var(--ink) 42%, transparent), 0 26px 40px -20px color-mix(in srgb, var(--ink) 55%, transparent), 0 5px 10px -6px color-mix(in srgb, var(--ink) 35%, transparent);
+  backdrop-filter: blur(13px) saturate(1.35);
+}
+.insight-glass[data-small] { box-shadow: inset 0 1px 0 rgb(255 255 255 / 85%), inset 0 0 0 1px rgb(255 255 255 / 26%), 0 8px 14px -9px color-mix(in srgb, var(--ink) 50%, transparent); backdrop-filter: none; }
+.insight-clear { width: 100%; height: 100%; box-shadow: inset 0 0 0 1.5px #fff; }
+.insight-picture { width: 100%; height: 100%; background: radial-gradient(circle at 30% 25%, #fff, transparent 55%), linear-gradient(150deg, var(--o2), var(--o1)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 80%); }
+.insight-button { display: grid; width: 100%; height: 100%; place-items: center; color: #fff; font-weight: 600; background: linear-gradient(180deg, color-mix(in srgb, var(--act) 86%, #fff), var(--act)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%), 0 16px 24px -12px color-mix(in srgb, var(--act) 85%, var(--ink)); }
+.insight-pointer { filter: drop-shadow(0 6px 6px color-mix(in srgb, var(--ink) 45%, transparent)); }
+.insight-orb { position: absolute; border-radius: 50%; box-shadow: 0 30px 50px -20px color-mix(in srgb, var(--ink) 40%, transparent); }
+.insight-orb-1 { background: radial-gradient(circle at 32% 26%, color-mix(in srgb, var(--o1) 45%, #fff), var(--o1) 46%, color-mix(in srgb, var(--o1) 72%, var(--ink)) 100%); }
+.insight-orb-2 { background: radial-gradient(circle at 34% 28%, color-mix(in srgb, var(--o2) 45%, #fff), var(--o2) 50%, color-mix(in srgb, var(--o2) 74%, var(--ink)) 100%); }
+
+/* Paper grain over the bold thumbnails: one shared image instead of a filter per picture. */
+.insight-grain::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .16; mix-blend-mode: soft-light; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+/* What kind of thought it is: quiet colour, mixed towards the text so it reads on any theme. */
+.insight-label { color: color-mix(in srgb, var(--label) 82%, var(--color-content)); }
+html.theme-light .insight-label { color: color-mix(in srgb, var(--label) 45%, var(--color-content)); }
+.insight-label[data-label="Law"] { --label: #8fb8d8; }
+.insight-label[data-label="Principle"] { --label: #a9c79a; }
+.insight-label[data-label="Tip"] { --label: #e3bd7a; }
+.insight-label[data-label="Fact"] { --label: #d99f9f; }
+.insight-label[data-label="Research"] { --label: #b7a9dc; }
+
+@media (prefers-reduced-motion: reduce) {
+  .insight-item { transition: opacity .2s; }
+}
+
+/* The reading line lies where the jump-to-latest button sits: the button moves up, or away from an open card. */
+[data-jump-to-bottom] { transition: translate .3s cubic-bezier(.22, 1, .36, 1), opacity .15s; }
+[data-reading-line="on"] [data-jump-to-bottom] { translate: 0 -2.25rem; }
+[data-reading-line="open"] [data-jump-to-bottom] { opacity: 0; pointer-events: none; }

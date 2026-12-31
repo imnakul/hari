@@ -28,6 +28,7 @@ import {
 import { AgentChoice } from "./AgentChoice";
 import { ExamplesPanel } from "./ExamplesPanel";
 import { HistoryPanel } from "./HistoryPanel";
+import { InsightsPanel } from "./InsightsPanel";
 import { InteractivePane } from "./InteractivePane";
 import { CloudSyncButton } from "../../cloud-sync/ui/CloudSyncButton";
 import { isTyping, LearnPageContext, useLearnPage, type LearnNotice, type LearnPage } from "./learnPage";
@@ -41,12 +42,12 @@ import { WaitingPanel } from "./WaitingPanel";
 const NOTICE_MS = 6_000;
 
 type Panel = "waiting" | "history" | "saved" | "examples";
-type Section = LearnTrack | Panel;
+type Section = LearnTrack | "insights" | Panel;
 
-const TRACK_OPTIONS: SegmentedOption<Section>[] = LEARN_TRACKS.map((id) => ({
-  id,
-  label: TRACK_LABEL[id],
-}));
+const TRACK_OPTIONS: SegmentedOption<Section>[] = [
+  ...LEARN_TRACKS.map((id) => ({ id, label: TRACK_LABEL[id] })),
+  { id: "insights", label: "Insights" },
+];
 const MODE_OPTIONS: { value: LearnMode; label: string }[] = [
   { value: "interactive", label: "Interactive" },
   { value: "read", label: "Read" },
@@ -320,6 +321,8 @@ export function LearnView({
               <Loading />
             ) : track ? (
               <Practice key={`${track}-${startKey}`} track={track} />
+            ) : section === "insights" ? (
+              <InsightsPanel />
             ) : section === "waiting" ? (
               <WaitingPanel />
             ) : section === "history" ? (

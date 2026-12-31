@@ -28,8 +28,9 @@ export function IconAction({
   icon: Icon,
   label,
   filled = false,
+  on = false,
   ...props
-}: ButtonProps & { icon: IconComponent; label: string; filled?: boolean }): ReactNode {
+}: ButtonProps & { icon: IconComponent; label: string; filled?: boolean; /** Switched on: shown in the accent colour. */ on?: boolean }): ReactNode {
   return (
     <button
       {...props}
@@ -37,7 +38,7 @@ export function IconAction({
       aria-label={label}
       title={label}
       className={`inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-[transform,color,background-color] duration-150 hover:bg-content/10 hover:text-content active:scale-[0.97] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent ${
-        filled ? "text-content" : "text-content/55"
+        on ? "text-accent" : filled ? "text-content" : "text-content/55"
       } ${FOCUS_RING}`}
     >
       <Icon aria-hidden className="size-3.5" strokeWidth={1.75} fill={filled ? "currentColor" : "none"} />

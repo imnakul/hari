@@ -12,6 +12,12 @@ export function useReducedMotion(): boolean {
   return useSyncExternalStore(subscribe, () => window.matchMedia?.(QUERY).matches ?? false);
 }
 
+/** Runs one animation, without its movement when the person asked for less motion. */
+export function play(element: HTMLElement | null, frames: Keyframe[], options: KeyframeAnimationOptions): Animation | undefined {
+  const still = window.matchMedia?.(QUERY).matches;
+  return element?.animate?.(still ? frames.map(({ transform: _, ...frame }) => frame) : frames, options);
+}
+
 /** Whether an element is in view in Learn's page; `rootMargin` changes what counts as the view. */
 export function useOnScreen(ref: RefObject<Element | null>, rootMargin = "0px"): boolean {
   const [on, setOn] = useState(false);

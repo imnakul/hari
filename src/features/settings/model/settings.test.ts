@@ -25,6 +25,7 @@ import {
   LIVE_AGENTS_ENABLED_DEFAULT,
   TAB_ANIMATIONS_ENABLED_DEFAULT,
   loadComposerRunner,
+  loadComposerSpace,
   loadCompactModelLabels,
   loadDetailedContext,
   loadComposerEffortVisible,
@@ -51,6 +52,7 @@ import {
   NOTES_ENABLED_DEFAULT,
   REMAINING_QUOTA_DEFAULT,
   saveComposerRunner,
+  saveComposerSpace,
   saveCompactModelLabels,
   saveDetailedContext,
   saveComposerEffortVisible,
@@ -1255,5 +1257,23 @@ describe("settings search", () => {
 
   it("caps the result list", () => {
     expect(searchSettings("e", 4)).toHaveLength(4);
+  });
+});
+
+describe("what shows while the agent works (L-611)", () => {
+  beforeEach(mockLocalStorage);
+
+  it("starts as the mascot, and stays off for someone who had it off", () => {
+    expect(loadComposerSpace()).toBe("mascot");
+    saveComposerRunner(false);
+    expect(loadComposerSpace()).toBe("off");
+  });
+
+  it("keeps one choice, with the mascot only when it is picked", () => {
+    for (const space of ["line", "off", "mascot"] as const) {
+      saveComposerSpace(space);
+      expect(loadComposerSpace()).toBe(space);
+      expect(loadComposerRunner()).toBe(space === "mascot");
+    }
   });
 });

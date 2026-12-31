@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 
 import { Flashcards } from "@/features/learn/Flashcards";
+import { InsightsList } from "@/features/learn/InsightsList";
 import { LearnPage, useBank } from "@/features/learn/LearnParts";
 import { useLearnState } from "@/features/learn/learnStore";
 import { placeKey, rememberQuestion, setLearnView, useLearnView } from "@/features/learn/learnView";
@@ -25,7 +26,10 @@ import { Dropdown } from "@/ui/Dropdown";
 import { Icon } from "@/ui/Icon";
 import { radii, themedStyles, useColors, withAlpha } from "@/ui/theme";
 
-const TRACKS = LEARN_TRACKS.map((track) => ({ value: track, label: TRACK_LABEL[track] }));
+const SECTIONS = [
+  ...LEARN_TRACKS.map((track) => ({ value: track, label: TRACK_LABEL[track] })),
+  { value: "insights" as const, label: "Insights" },
+];
 const MODES: { value: LearnMode; label: string }[] = [
   { value: "interactive", label: "Interactive" },
   { value: "read", label: "Read" },
@@ -36,7 +40,7 @@ export default function LearnScreen() {
   const styles = useStyles();
   const colors = useColors();
   usePlaceSwipes();
-  const { track, mode, topics, questions: remembered, includeRead, opened, openedId } = useLearnView();
+  const { track, insights, mode, topics, questions: remembered, includeRead, opened, openedId } = useLearnView();
   const { error, tables } = useLearnState();
   const waiting = waitingAttempts([...tables.attempt.values()]).length;
   const pictures = track === "terminology";
@@ -50,25 +54,31 @@ export default function LearnScreen() {
   const count = readCount(questions, tables.card);
   const showRead = (on: boolean) => setLearnView({ includeRead: on });
 
+  const topicFilter =
+    offered.length > 1 ? (
+      <Dropdown
+        title="Topic"
+        value={topic}
+        short="All"
+        options={[
+          { value: "all", label: "All topics" },
+          ...offered.map((candidate) => ({ value: candidate, label: TOPIC_LABEL[candidate] })),
+        ]}
+        onChange={(next) => setLearnView({ topics: { ...topics, [track]: next } })}
+      />
+    ) : null;
   const top = (
     <View style={styles.top}>
-      <View style={styles.row}>
-        <Segments tall label="Subject" value={track} options={TRACKS} onChange={(next) => setLearnView({ track: next })} />
-        {offered.length > 1 ? (
-          <Dropdown
-            title="Topic"
-            value={topic}
-            short="All"
-            options={[
-              { value: "all", label: "All topics" },
-              ...offered.map((candidate) => ({ value: candidate, label: TOPIC_LABEL[candidate] })),
-            ]}
-            onChange={(next) => setLearnView({ topics: { ...topics, [track]: next } })}
-          />
-        ) : null}
-      </View>
-      {pictures ? (
+      <Segments
+        tall
+        label="Subject"
+        value={insights ? "insights" : track}
+        options={SECTIONS}
+        onChange={(next) => setLearnView(next === "insights" ? { insights: true } : { track: next, insights: false })}
+      />
+      {insights ? null : pictures ? (
         <View style={styles.row}>
+          {topicFilter}
           <Text style={styles.count}>
             {count.read} of {count.total} read
           </Text>
@@ -86,9 +96,12 @@ export default function LearnScreen() {
           </Pressable>
         </View>
       ) : (
-        <Segments tall label="Way to learn" value={mode} options={MODES} onChange={(next) => setLearnView({ mode: next })} />
+        <View style={styles.row}>
+          <Segments tall label="Way to learn" value={mode} options={MODES} onChange={(next) => setLearnView({ mode: next })} />
+          {topicFilter}
+        </View>
       )}
-      {waiting ? (
+      {waiting && !insights ? (
         <Pressable
           accessibilityRole="button"
           onPress={() => router.push("/learn/waiting")}
@@ -103,6 +116,7 @@ export default function LearnScreen() {
     </View>
   );
 
+  if (insights && !error) return <InsightsList controls={top} />;
   if (pictures && !error) {
     return (
       <TermFeed

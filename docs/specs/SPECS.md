@@ -17,6 +17,7 @@ Small tasks have no spec (see the tier table in `docs/WORKING-AGREEMENT.md`).
 
 | Created (IST) | Spec | Notes |
 |---|---|---|
+| 2026-12-31 21:30 | [Review — Insights in Learn, and the reading line (L-610, L-611)](insights-reading-line-plan.md) | About 60 checked cards on UX, design, motion and product with our own pictures; one shows above the composer while the agent works; tick, save, next; on the phone too |
 | 2026-12-31 18:10 | [Review — Followed pull requests wake the chat, and batched diff notes (L-608, L-609)](pr-wakeup-and-diff-notes.md) | Failed checks, conflicts and comments wake the chat, which fixes and pushes within a limit; several diff notes added to the chat at once; desktop check pending |
 | 2026-12-30 12:00 | [Review — Run button, and fewer and better-recorded freezes (L-600 to L-604)](run-button-and-freezes.md) | Run a PowerShell block from the chat; terminal calls off the window's thread; freezes.log; low-memory signal on Windows; phone changes within 12 s. Built; desktop check pending. |
 | 2026-12-29 22:15 | [Review — Encrypted backup of Hari's data to GitHub (L-598)](github-backup-plan.md) | Daily at a set time and on demand: one encrypted file in a private repository, the newest 5 kept, with restore. Built; desktop check pending. |

@@ -14,6 +14,8 @@ import {
 /** Fork (Hari, L-565): where the learner is in Learn, kept over restarts. */
 export type LearnView = {
   track: LearnTrack;
+  /** Insights is open instead of a subject (L-610). */
+  insights: boolean;
   mode: LearnMode;
   topics: Partial<Record<LearnTrack, LearnTopic | "all">>;
   /** The question last open, per subject and topic. */
@@ -49,6 +51,7 @@ function read(): LearnView {
   }
   return {
     track: LEARN_TRACKS.find((track) => track === saved.track) ?? "design",
+    insights: saved.insights === true,
     mode: saved.mode === "read" ? "read" : "interactive",
     topics,
     questions: isObject(saved.questions)
@@ -69,8 +72,8 @@ export function getLearnView(): LearnView {
 export function setLearnView(patch: Partial<LearnView>): void {
   view = { ...getLearnView(), ...patch };
   for (const listener of listeners) listener();
-  const { track, mode, topics, questions, includeRead } = view;
-  void Storage.setItem(KEY, JSON.stringify({ track, mode, topics, questions, includeRead })).catch((reason: unknown) =>
+  const { track, insights, mode, topics, questions, includeRead } = view;
+  void Storage.setItem(KEY, JSON.stringify({ track, insights, mode, topics, questions, includeRead })).catch((reason: unknown) =>
     console.warn("Learn: could not keep the place", reason),
   );
 }
@@ -98,6 +101,7 @@ export function openQuestion(id: string): boolean {
   const { topics, questions, opened } = getLearnView();
   setLearnView({
     track: question.track,
+    insights: false,
     // Terminology has no modes: it opens at the term's card.
     ...(question.track === "terminology" ? {} : { mode: "interactive" }),
     topics: { ...topics, [question.track]: "all" },
