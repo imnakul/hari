@@ -329,6 +329,21 @@ describe("AgentTranscript collapsed work", () => {
     );
   });
 
+  it("folds the Style panel's picks away under the message (L-612)", () => {
+    const markup = render([
+      {
+        id: "styled",
+        role: "user",
+        text: "Make the pricing card\n\n---\nStyle for this message\nMake 3 versions to choose from.",
+      },
+    ]);
+    expect(markup).toMatch(/Make the pricing card<\/pre>/);
+    expect(markup).toContain("Style</span>");
+    expect(markup).toContain("Make 3 versions to choose from.");
+    expect(markup).not.toContain("Style for this message");
+    expect(markup).not.toMatch(/<details\b[^>]*\bopen[\s=>]/);
+  });
+
   it("hides provider authentication errors handled by the sign-in modal", () => {
     const markup = renderToStaticMarkup(
       createElement(AgentTranscript, {

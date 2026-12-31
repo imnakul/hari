@@ -117,6 +117,10 @@ import { AccessPicker } from "./AccessPicker";
 import type { ComposerCloudLaunch } from "../../provider-sessions/ui/CloudLaunchControls";
 import { ComposerRunner } from "./ComposerRunner";
 import { ReadingLine } from "../../learn/ui/ReadingLine";
+import { styleBrief, withStyleSection } from "../../style/model/stylePicks";
+import { clearStyleDraft, setStyleDraft, styleDraft, useStyleDraft } from "../../style/model/styleStore";
+import { StyleButton, StyleChip } from "../../style/ui/StyleControls";
+import { StylePanel } from "../../style/ui/StylePanel";
 import { ContextMeter } from "./ContextMeter";
 import type { ProcessedUsage } from "../model/tokenAccounting";
 import type { Block } from "../model/session";
@@ -757,6 +761,13 @@ export function Composer({
   const [runnerEnabled, setRunnerEnabled] = useState(() => loadComposerSpace() === "mascot");
   // Fork (L-611): the reading line instead of the mascot.
   const [readingLine, setReadingLine] = useState(() => loadComposerSpace() === "line");
+  // Fork (L-612): the Style panel; its picks go with the next message.
+  const [styleOpen, setStyleOpen] = useState(false);
+  const styleButtonRef = useRef<HTMLButtonElement>(null);
+  const styleAvailable = !remote && !agentChat && !hideTopBar && !shell && !compact;
+  const pickedStyle = useStyleDraft(sessionId ?? "");
+  const hasStyle =
+    styleAvailable && (pickedStyle.picks.length > 0 || pickedStyle.versions);
   const autocorrect = useComposerAutocorrect();
   const [runnerLive, setRunnerLive] = useState(
     () => busy && loadComposerSpace() === "mascot",
@@ -2007,7 +2018,16 @@ export function Composer({
           ? `/operator ${text}`
           : text;
     const files = attachmentsRef.current;
-    if (!text && files.length === 0 && !noteCard && !handoffCard) return;
+    // Fork (L-612): a command must stay as typed, so its picks wait for the next message.
+    const sentStyle =
+      sessionId && hasStyle && !isNativeCommandPrompt(submittedText, harness)
+        ? styleDraft(sessionId)
+        : null;
+    const withStyle = (message: string): string =>
+      sentStyle
+        ? withStyleSection(message, styleBrief(sentStyle.picks, sentStyle.versions))
+        : message;
+    if (!text && files.length === 0 && !noteCard && !handoffCard && !sentStyle) return;
     // Clear the parent draft before onSubmit. The app can synchronously remount
     // the composer when the first message leaves an empty session (EmptySession →
     // docked layout). If draftRef still holds the sent text, the new instance
@@ -2018,7 +2038,7 @@ export function Composer({
     if (launchingInCloud) {
       if (!cloudLaunch.canLaunch) return;
       const launched = await cloudLaunch.launch(
-        text,
+        withStyle(text),
         files,
         planActive ||
           command.planning ||
@@ -2036,9 +2056,11 @@ export function Composer({
     const resendSelectedMcp = selectedMcp;
     onDraftChange?.("");
     const accepted = launchingInCloud ? true : onSubmit(
-      mcpContextText(
-        taggedMcpServers(submittedText, selectedMcp),
-        submittedText,
+      withStyle(
+        mcpContextText(
+          taggedMcpServers(submittedText, selectedMcp),
+          submittedText,
+        ),
       ),
       files,
       {
@@ -2056,6 +2078,7 @@ export function Composer({
                 if (draftRevisionRef.current !== resendDraftRevision) return;
                 restoreDraft(text, files, resendBorrowedAttachmentIds);
                 setSelectedMcp(resendSelectedMcp);
+                if (sessionId && sentStyle) setStyleDraft(sessionId, sentStyle);
                 setResendEdited(!providerRewound);
                 onEditingLastTurnChange?.(!providerRewound);
               },
@@ -2071,6 +2094,8 @@ export function Composer({
       return;
     }
     promptImprove.recordSend(value);
+    if (sessionId && sentStyle) clearStyleDraft(sessionId);
+    setStyleOpen(false);
     pasteGenerationRef.current += 1;
     if (ref.current) {
       ref.current.value = "";
@@ -2582,6 +2607,14 @@ export function Composer({
       )}
       {workIn}
       <div className="ml-auto flex shrink-0 items-center">
+        {styleAvailable && sessionId ? (
+          <StyleButton
+            ref={styleButtonRef}
+            cwd={cwd}
+            open={styleOpen}
+            onToggle={() => setStyleOpen((open) => !open)}
+          />
+        ) : null}
         {trailing}
         {visualChoosing && !remote && onVisualMode ? (
           <NewChatVisuals mode={visualMode} onChange={onVisualMode} />
@@ -2614,7 +2647,7 @@ export function Composer({
       {readingLine && !remote && !shell && !compact ? (
         <ReadingLine
           busy={busy}
-          blocked={!enabled || suggestionsBlocked || Boolean(question || form)}
+          blocked={!enabled || styleOpen || suggestionsBlocked || Boolean(question || form)}
           sessionId={sessionId}
           onUse={insertTermAtCaret}
         />
@@ -2662,6 +2695,19 @@ export function Composer({
         onResume={onResumeQueue}
       />
       <div className="relative overflow-visible">
+        {styleOpen && styleAvailable && sessionId ? (
+          <div className="absolute inset-x-0 bottom-full z-30 mb-1">
+            <StylePanel
+              key={sessionId}
+              sessionId={sessionId}
+              cwd={cwd}
+              onClose={() => {
+                setStyleOpen(false);
+                styleButtonRef.current?.focus();
+              }}
+            />
+          </div>
+        ) : null}
         {mcpPickerOpen ? (
           <div className="absolute inset-x-0 bottom-full z-30 mb-1">
             <McpServerPicker
@@ -2882,6 +2928,9 @@ export function Composer({
             </div>
           ) : null}
           {workspaceBarOutside ? null : <div className="@container/composer">{workspaceBar}</div>}
+          {styleAvailable && sessionId ? (
+            <StyleChip sessionId={sessionId} panelOpen={styleOpen} />
+          ) : null}
 
           {attachments.length > 0 || pendingPastes.length > 0 ? (
             <div className="flex flex-wrap gap-1.5 px-3 pt-2">
@@ -3566,7 +3615,7 @@ export function Composer({
               <ComposerAction
                 busy={busy}
                 disabled={disabled || (cloudLaunch?.active === true && !cloudLaunch.canLaunch)}
-                hasValue={hasValue && !worktreeRemoved}
+                hasValue={(hasValue || hasStyle) && !worktreeRemoved}
                 actionTooltip={actionTooltip}
                 actionAriaLabel={actionAriaLabel}
                 label={draftActive ? "Save draft" : "Send"}

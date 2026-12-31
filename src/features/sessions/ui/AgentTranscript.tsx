@@ -111,6 +111,7 @@ import {
 import { copyMessage } from "../../../platform/tauri/clipboard";
 import type { Attachment } from "../model/session";
 import { visibleUserPrompt } from "../../orchestration/model/orchestration";
+import { splitStyleSection } from "../../style/model/stylePicks";
 import { splitAsidePrompt } from "../../aside-link/model/asideRequest";
 import { playCue } from "../../settings/model/sounds";
 import { legacyTaskListFromText } from "../model/taskList";
@@ -3061,12 +3062,14 @@ function UserMessageBlock({
   const aside = block.appRequestId?.startsWith("aside:")
     ? splitAsidePrompt(block.text)
     : undefined;
-  const text =
+  // Fork (L-612): picks from the Style panel fold up under the message.
+  const { text, style } = splitStyleSection(
     card && card.kind !== "handoff"
       ? ""
       : aside
         ? aside.text
-        : visibleUserPrompt(hari ? operatorUserPrompt(block) : block.text);
+        : visibleUserPrompt(hari ? operatorUserPrompt(block) : block.text),
+  );
   const messageLink = text ? parseUserMessageLink(text) : null;
   const displayText = messageLink
     ? `${messageLink.beforeText}${messageLink.afterText}`
@@ -3095,6 +3098,7 @@ function UserMessageBlock({
     !bubbleAttachments?.length &&
     !card &&
     !note &&
+    !style &&
     !block.ciContext;
   // Images sent on their own need no bubble beneath them.
   const bubbleEmpty =
@@ -3348,6 +3352,20 @@ function UserMessageBlock({
                 >
                   {expanded ? "Show less" : "Show more"}
                 </button>
+              ) : null}
+              {style ? (
+                <details
+                  className="group/style mt-1.5 min-w-0"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded text-xs text-content/60 transition-colors hover:text-content focus-visible:outline focus-visible:outline-1 focus-visible:outline-content/40 [&::-webkit-details-marker]:hidden">
+                    <ChevronRight className="size-3 shrink-0 transition-transform group-open/style:rotate-90" />
+                    <span>Style</span>
+                  </summary>
+                  <p className="mt-1.5 max-h-72 overflow-auto overscroll-contain text-xs leading-relaxed whitespace-pre-wrap break-words text-content/75">
+                    {style}
+                  </p>
+                </details>
               ) : null}
               {block.ciContext ? (
                 <details

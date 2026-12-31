@@ -2,13 +2,21 @@
 
 Started 2026-12-11 09:22 IST after [CHANGELOG-06.md](CHANGELOG-06.md) (last commit bdf66df9). Newest first.
 
+## 2026-12-31 23:58 IST — Style panel in the composer (L-612)
+- Type: feature
+- Why: choosing from variations works better for us than fine-tuning, and describing a look or a motion in words each time is slow and vague.
+- What: a Style button in the composer's top row opens looks, parts, layouts, colours, type, motion and rules as moving pictures, with search. Click to use, or turn on Avoid; ask for 3 versions. Picks go with one message, or are saved for the project. The project's style goes to each chat you start once, and again only if it changes or the chat is compacted. The transcript shows it folded as "Style"; the phone shows it as plain text. Also fixed: the Insights pictures turned off the glass blur of a panel around them.
+- Files: [styleOptions.ts](src/features/style/model/styleOptions.ts), [stylePicks.ts](src/features/style/model/stylePicks.ts), [styleStore.ts](src/features/style/model/styleStore.ts), [StylePanel.tsx](src/features/style/ui/StylePanel.tsx), [StyleControls.tsx](src/features/style/ui/StyleControls.tsx), [StylePictures.tsx](src/features/style/ui/StylePictures.tsx), [Composer.tsx](src/features/sessions/ui/Composer.tsx), [App.tsx](src/app/App.tsx), [AgentTranscript.tsx](src/features/sessions/ui/AgentTranscript.tsx); spec [style-panel-plan.md](docs/specs/style-panel-plan.md)
+- Verified: tsc ✅ vitest 9649 ✅ | browser test page with the real chat, dark and light, 1200 and 560 px | manual: see the spec
+- Commit: this commit; landing f585 to f587
+
 ## 2026-12-31 23:24 IST — Insights in Learn, and a reading line above the composer (L-610, L-611)
 - Type: feature
 - Why: waiting for the agent is a good moment to pick up a rule of design, motion, UX or product, and the Learn page had no place for short facts with good pictures.
 - What: Learn has an Insights tab with 60 cards, on the desktop and the phone, each with a bold thumbnail and, on the desktop, a glass before and after. Settings → While the agent works picks Mascot, Reading line or Off. The line changes every 11 s, opens in place into its card, and has tick (less often), save (more often) and next; a finished chat slides in from the left. The mascot stays the default.
 - Files: [insights.ts](src/features/learn/model/insights.ts), [insightArt.ts](src/features/learn/model/insightArt.ts), [insightScenes.ts](src/features/learn/ui/insightScenes.ts), [InsightsPanel.tsx](src/features/learn/ui/InsightsPanel.tsx), [ReadingLine.tsx](src/features/learn/ui/ReadingLine.tsx), [InsightParts.tsx](src/features/learn/ui/InsightParts.tsx), [Composer.tsx](src/features/sessions/ui/Composer.tsx), [settings.ts](src/features/settings/model/settings.ts), [InsightsList.tsx](mobile/src/features/learn/InsightsList.tsx); spec [insights-reading-line-plan.md](docs/specs/insights-reading-line-plan.md)
 - Verified: tsc ✅ (desktop, phone) vitest desktop 9624 ✅ (iconCatalog timed out in the full run under load; passes alone), phone 615 ✅ | browser test page with the real Learn page and chat, dark and light, wide and narrow | manual: see the spec
-- Commit: uncommitted
+- Commit: 44e34e37
 
 ## 2026-12-31 18:10 IST — Followed pull requests wake the chat; diff notes together (L-608, L-609)
 - Type: feature

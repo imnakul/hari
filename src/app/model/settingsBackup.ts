@@ -81,6 +81,7 @@ const PROJECT_LISTS = new Set([
 /** Records with one entry per project. */
 const PROJECT_RECORDS = new Set([
   "hari.projectGroupAssignments",
+  "hari.projectStyles",
   "hari.sessionFolders",
   "hari:tab-group:colors",
   "hari:tab-group:custom-colors",

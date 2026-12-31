@@ -77,7 +77,10 @@ function productionDispatch(): (
       getSession, setSessions, sendTurn, prepared, acceptEditedResend,
       sakhaRotation, sakha, sakhaFirstTurn, sakhaForSession,
       activityAsk = false, whiteboardSheet = null, tasksMode = false, visualMode = "off",
-      visualContextReceipt = () => null, visualContextDue = () => null } = bindings;
+      visualContextReceipt = () => null, visualContextDue = () => null,
+      styledChat = false, projectStyleTurn = () => null,
+      recordStyleContext = () => {} } = bindings;
+    const providerFailureSeen = false;
     let measureSakhaBaseline = false;
     let visualTurn = null;
     return (async () => { ${section} })();
@@ -102,6 +105,8 @@ function setup(
     operator?: boolean;
     branch?: boolean;
     handoff?: boolean;
+    /** A project style is due (L-612); false: the chat is not one a person started. */
+    styled?: boolean;
   } = {},
 ) {
   const source: Session = {
@@ -142,6 +147,7 @@ function setup(
       );
     },
   );
+  const recordStyleContext = vi.fn();
   const bindings: Record<string, unknown> = {
     sakhaRotation: undefined,
     sakha: false,
@@ -175,9 +181,13 @@ function setup(
     },
     sendTurn,
     acceptEditedResend,
+    styledChat: options.styled ?? false,
+    projectStyleTurn: () => ({ context: "<project_style>Soft glass</project_style>", brief: "Soft glass" }),
+    recordStyleContext,
   };
   return {
     run: (): Promise<void> => dispatch(bindings),
+    recordStyleContext,
     sendTurn,
     prepared,
     invoke,
@@ -215,6 +225,19 @@ describe("App's production local submission", () => {
       "Never insert or edit Hari internal SQLite",
     );
     expect(flow.invoke).toHaveBeenCalledWith("app_cli_path");
+  });
+
+  it("adds a due project style only to chats a person starts", async () => {
+    const own = setup({ styled: true });
+    await own.run();
+    expect(own.sendTurn.mock.calls[0][0]).toBe(
+      "Check the task\n\n<project_style>Soft glass</project_style>",
+    );
+    expect(own.recordStyleContext).toHaveBeenCalledWith("destination", "native-result", "Soft glass");
+    const managed = setup({ styled: false });
+    await managed.run();
+    expect(managed.sendTurn.mock.calls[0][0]).toBe("Check the task");
+    expect(managed.recordStyleContext).not.toHaveBeenCalled();
   });
 
   it("preserves a handoff wrapper without resubmitting the prompt", async () => {

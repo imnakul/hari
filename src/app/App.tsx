@@ -853,6 +853,11 @@ import {
   visualContextReceipt,
   type VisualMode,
 } from "../features/visual/model/visualAnswers";
+import {
+  forgetStyleContext,
+  projectStyleTurn,
+  recordStyleContext,
+} from "../features/style/model/styleStore";
 import { recordVisualCost, visualTurnCost } from "../features/visual/model/visualCost";
 import { planSendAsTask, sendAsTask } from "../features/tasks/sendAsTask";
 import {
@@ -10232,6 +10237,15 @@ function Workspace({
                 ? "off"
                 : loadVisualDefault(),
             );
+      const styledChat =
+        !activityAsk &&
+        whiteboardSheet === null &&
+        !sakha &&
+        !current.inboxAsk &&
+        !current.sidechat &&
+        !current.ephemeral &&
+        !current.orchestrationLeadId &&
+        !options?.managed;
       const visualStart = visualMode !== "off" && !visualThreadStarted(current);
       const sakhaFirstTurn =
         sakha &&
@@ -11507,6 +11521,13 @@ function Workspace({
             ? null
             : visualContextDue(visualMode, visualReceipt, current.providerSessionId);
           if (handVisual) appContext.push(handVisual);
+          // Fork (L-612): the project's saved style goes out the same way, for
+          // the chats a person starts.
+          const handStyle =
+            rawCommand || !styledChat
+              ? null
+              : projectStyleTurn(sessionId, current.cwd, current.providerSessionId);
+          if (handStyle) appContext.push(handStyle.context);
           visualTurn = { sent: handVisual, told: !!visualReceipt };
           // A Sakha reads who it is ahead of the message, so it never takes it
           // for something the user pasted. A command must stay first.
@@ -11566,6 +11587,14 @@ function Workspace({
               sessionsRef.current.find((session) => session.id === sessionId)
                 ?.providerSessionId ?? current.providerSessionId,
               visualMode,
+            );
+          }
+          if (handStyle && !providerFailureSeen) {
+            recordStyleContext(
+              sessionId,
+              sessionsRef.current.find((session) => session.id === sessionId)
+                ?.providerSessionId ?? current.providerSessionId,
+              handStyle.brief,
             );
           }
           acceptEditedResend();
@@ -14670,6 +14699,7 @@ Continue on ${label} with a handoff summary? Its soul and memory stay; the provi
           // Fork (L-437): the summary may drop the task-list instructions.
           forgetTasksContext(sessionId);
           forgetVisualContext(sessionId);
+          forgetStyleContext(sessionId);
         } catch (error: unknown) {
           if (turnGen.current.get(sessionId) !== gen) return;
           enqueueHarnessEvent(sessionId, {
