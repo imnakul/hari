@@ -248,6 +248,7 @@ export function SessionChangesDiff({
 
   return (
     <UnifiedDiffView
+      notesScope={cwd}
       files={models}
       visible={visible}
       focusPath={focusPath}

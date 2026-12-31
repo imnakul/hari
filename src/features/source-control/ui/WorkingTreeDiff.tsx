@@ -340,6 +340,7 @@ export function WorkingTreeDiff({
 
   return (
     <UnifiedDiffView
+      notesScope={cwd}
       files={models}
       visible={visible}
       fileCount={focusKind ? entries.length : files.length}

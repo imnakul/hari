@@ -194,5 +194,5 @@ export function CommitDiff({ cwd, sha, visible = true }: Props) {
     );
   }
 
-  return <UnifiedDiffView files={models} totals={totals} visible={visible} />;
+  return <UnifiedDiffView notesScope={cwd} files={models} totals={totals} visible={visible} />;
 }

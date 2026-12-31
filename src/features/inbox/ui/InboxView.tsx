@@ -2997,6 +2997,7 @@ export function InboxDetail({
               ) : prDiff ? (
                 <InboxPrDiff
                   key={`${item.projectPath}:${item.number}:${revision}:${diffMode}`}
+                  notesScope={`${item.projectPath}#${item.number}`}
                   diff={prDiff}
                   fullFile={fullFile}
                   focusPath={diffFocusPath}

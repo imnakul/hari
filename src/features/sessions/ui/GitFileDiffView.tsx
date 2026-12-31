@@ -203,6 +203,7 @@ export function GitFileDiffView({ cwd, path, kind = "unstaged", visible = true }
 
   return (
     <UnifiedDiffView
+      notesScope={cwd}
       files={[state.model]}
       fill
       busyId={busy ? relative : null}

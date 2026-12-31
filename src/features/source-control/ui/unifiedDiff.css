@@ -168,6 +168,13 @@
   line-height: 20px;
   color: color-mix(in srgb, var(--color-content) 92%, transparent);
 }
+/* A line with a review note waiting (L-609). */
+.diff-review-line.has-note .diff-review-accent {
+  background: var(--color-accent);
+}
+.diff-review-line.has-note .diff-review-number {
+  color: var(--color-accent);
+}
 .diff-review-line-actions {
   position: absolute;
   inset: 0;

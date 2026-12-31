@@ -71,6 +71,7 @@ import {
   DiffCommentComposer,
   type DiffCommentComposerTarget,
 } from "../../source-control/ui/DiffCommentComposer";
+import { DiffNotesButton } from "../../source-control/ui/DiffNotesButton";
 import { editorAutocomplete } from "../editor/editorAutocomplete";
 import { languageForPath, schemeExtensions } from "../editor/editorChrome";
 import {
@@ -513,6 +514,7 @@ export function FileEditor({
                 key={`${path}:${reloadKey}`}
                 path={path}
                 commentPath={relativePath}
+                notesScope={cwd}
                 value={loadState.content}
                 showDiff={showDiff}
                 gitOriginal={gitOriginal}
@@ -538,6 +540,7 @@ export function FileEditor({
           key={`${path}:${reloadKey}`}
           path={path}
           commentPath={relativePath}
+          notesScope={cwd}
           value={loadState.content}
           showDiff={showDiff}
           gitOriginal={gitOriginal}
@@ -576,6 +579,7 @@ export function FileEditor({
 export function CodeMirrorEditor({
   path,
   commentPath,
+  notesScope,
   value,
   showDiff,
   gitOriginal,
@@ -592,6 +596,7 @@ export function CodeMirrorEditor({
 }: {
   path: string;
   commentPath: string;
+  notesScope: string;
   value: string;
   showDiff: boolean;
   gitOriginal: string | null;
@@ -1047,6 +1052,7 @@ export function CodeMirrorEditor({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {showDiff ? (
           <DiffChunkNav
+            notesScope={notesScope}
             index={chunkNav?.index ?? 0}
             total={chunkNav?.positions.length ?? 0}
             additions={chunkNav?.additions ?? 0}
@@ -1060,6 +1066,7 @@ export function CodeMirrorEditor({
       {commentTarget ? (
         <DiffCommentComposer
           path={commentPath}
+          notesScope={notesScope}
           target={commentTarget}
           onDismiss={() => setCommentTarget(null)}
         />
@@ -1113,6 +1120,7 @@ function editorSelectionTarget(
 }
 
 function DiffChunkNav({
+  notesScope,
   index,
   total,
   additions,
@@ -1120,6 +1128,7 @@ function DiffChunkNav({
   onPrev,
   onNext,
 }: {
+  notesScope: string;
   index: number;
   total: number;
   additions: number;
@@ -1135,6 +1144,7 @@ function DiffChunkNav({
     >
       <DiffChunkStat additions={additions} deletions={deletions} />
       <div className="flex items-center gap-0.5">
+        <DiffNotesButton scope={notesScope} />
         <button
           type="button"
           title="Previous change"

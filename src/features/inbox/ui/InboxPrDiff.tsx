@@ -6,13 +6,15 @@ import { UnifiedDiffView, type UnifiedDiffFileModel } from "../../source-control
 
 type Props = {
   diff: GithubPrDiff;
+  /** The pull request review notes are collected for (L-609). */
+  notesScope: string;
   /** When true, show the whole file (no fold rows). */
   fullFile?: boolean;
   /** File to open and scroll to, such as one picked from the summary. */
   focusPath?: string;
 };
 
-export function InboxPrDiff({ diff, fullFile = false, focusPath }: Props) {
+export function InboxPrDiff({ diff, notesScope, fullFile = false, focusPath }: Props) {
   const files = useMemo(() => {
     const parsed = mergePrDiff(diff.files, parsePrPatch(diff.patch));
     const context = fullFile ? Number.POSITIVE_INFINITY : undefined;
@@ -21,6 +23,7 @@ export function InboxPrDiff({ diff, fullFile = false, focusPath }: Props) {
 
   return (
     <UnifiedDiffView
+      notesScope={notesScope}
       files={files}
       truncated={diff.truncated}
       totals={{ additions: diff.additions, deletions: diff.deletions }}

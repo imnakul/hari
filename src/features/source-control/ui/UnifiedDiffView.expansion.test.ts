@@ -40,6 +40,7 @@ async function render(focusPath?: string) {
   await act(async () =>
     root.render(
       createElement(UnifiedDiffView, {
+        notesScope: "C:/app",
         files,
         focusPath,
         initialExpansion: "first",

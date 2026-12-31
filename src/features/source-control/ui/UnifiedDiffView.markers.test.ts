@@ -31,6 +31,7 @@ it("marks added and removed lines with a glyph, not only color", async () => {
   await act(async () =>
     root.render(
       createElement(UnifiedDiffView, {
+        notesScope: "C:/app",
         files: [
           {
             id: "a.ts",

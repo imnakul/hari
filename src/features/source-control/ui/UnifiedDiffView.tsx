@@ -30,6 +30,8 @@ import {
   DiffCommentComposer,
   type DiffCommentComposerTarget,
 } from "./DiffCommentComposer";
+import { DiffNotesButton } from "./DiffNotesButton";
+import { hasDiffNote, useDiffNotes } from "../model/diffNotes";
 import { PaneHeader } from "../../../shared/ui/PaneHeader";
 import type { UnifiedLine } from "../model/unifiedDiff";
 import { windowRows } from "../model/unifiedDiffWindow";
@@ -52,6 +54,8 @@ export type { UnifiedDiffFileModel } from "../model/unifiedDiffDocument";
 type InitialExpansion = "all" | "first" | "none";
 type Props = {
   files: UnifiedDiffFileModel[];
+  /** What review notes are collected for: the project, or one pull request (L-609). */
+  notesScope: string;
   truncated?: boolean;
   fileCount?: number;
   focusPath?: string;
@@ -78,6 +82,7 @@ const EMPTY_OPEN = new Set<string>();
 
 export function UnifiedDiffView({
   files,
+  notesScope,
   truncated,
   fileCount,
   focusPath,
@@ -216,6 +221,7 @@ export function UnifiedDiffView({
     path: string;
     target: DiffCommentComposerTarget;
   } | null>(null);
+  const notes = useDiffNotes(notesScope);
   const latest = useRef({ onStageFile, onDiscardFile, onStageHunk });
   latest.current = { onStageFile, onDiscardFile, onStageHunk };
   const actions = useMemo<Actions>(
@@ -381,6 +387,11 @@ export function UnifiedDiffView({
         stageable={Boolean(onStageFile)}
         discardable={Boolean(onDiscardFile)}
         stickyHeader={fill && fileLayout === "stacked"}
+        noted={
+          notes.length > 0 &&
+          row.type === "line" &&
+          hasDiffNote(notes, { path: file.path, line: row.line })
+        }
         tokens={
           row.type === "line"
             ? cachedDiffHighlight(file)?.get(row.line)
@@ -437,6 +448,7 @@ export function UnifiedDiffView({
         </span>
         <DiffCounts additions={additions} deletions={deletions} />
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <DiffNotesButton scope={notesScope} />
           <IconButton
             title="Previous hunk"
             hint="Previous hunk (Alt+↑)"
@@ -603,6 +615,7 @@ export function UnifiedDiffView({
       {comment ? (
         <DiffCommentComposer
           path={comment.path}
+          notesScope={notesScope}
           target={comment.target}
           onDismiss={() => setComment(null)}
         />
@@ -623,6 +636,7 @@ const ReviewRowView = memo(function ReviewRowView({
   stageable,
   discardable,
   stickyHeader,
+  noted,
   tokens,
 }: {
   row: ReviewRow;
@@ -636,6 +650,7 @@ const ReviewRowView = memo(function ReviewRowView({
   stageable: boolean;
   discardable: boolean;
   stickyHeader: boolean;
+  noted: boolean;
   tokens?: SyntaxToken[];
 }) {
   const style = { height: row.height };
@@ -667,6 +682,7 @@ const ReviewRowView = memo(function ReviewRowView({
         lane={lane}
         file={file}
         actions={actions}
+        noted={noted}
         tokens={tokens}
         busy={busy}
         cards={cards}
@@ -778,6 +794,7 @@ const CodeLine = memo(function CodeLine({
   lane,
   file,
   actions,
+  noted,
   tokens,
   busy,
   cards,
@@ -786,6 +803,7 @@ const CodeLine = memo(function CodeLine({
   lane: "gutter" | "code";
   file: UnifiedDiffFileModel;
   actions: Actions;
+  noted: boolean;
   tokens?: SyntaxToken[];
   busy: boolean;
   cards: boolean;
@@ -794,12 +812,13 @@ const CodeLine = memo(function CodeLine({
   const added = line.kind === "add";
   const removed = line.kind === "del";
   const number = removed ? line.oldNumber : line.newNumber;
+  const commentLabel = `Comment on line ${number ?? ""}${noted ? " (has a note)" : ""}`;
   return (
     <div
       data-diff-line={lane === "code" ? "" : undefined}
       data-diff-gutter-row={lane === "gutter" ? row.key : undefined}
       data-diff-row={row.key}
-      className={`diff-review-line ${added ? "is-add" : removed ? "is-del" : "is-context"} ${row.stagePos != null ? "is-stageable" : ""} ${cards ? "diff-review-card-row" : ""}`}
+      className={`diff-review-line ${added ? "is-add" : removed ? "is-del" : "is-context"} ${row.stagePos != null ? "is-stageable" : ""} ${noted ? "has-note" : ""} ${cards ? "diff-review-card-row" : ""}`}
       style={{ height: row.height }}
     >
       {lane === "gutter" ? (
@@ -824,8 +843,8 @@ const CodeLine = memo(function CodeLine({
           <div className="diff-review-line-actions">
             <button
               type="button"
-              title={`Comment on line ${number ?? ""}`}
-              aria-label={`Comment on line ${number ?? ""}`}
+              title={commentLabel}
+              aria-label={commentLabel}
               onClick={(event) =>
                 actions.comment(
                   file.path,
